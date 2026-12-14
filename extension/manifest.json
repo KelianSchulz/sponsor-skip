@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Sponsor Skip",
+  "version": "0.1.0",
+  "description": "Shows a 'Skip sponsor' button during sponsor segments on YouTube.",
+  "content_scripts": [
+    {
+      "matches": ["https://www.youtube.com/*"],
+      "js": ["content.js"],
+      "css": ["content.css"]
+    }
+  ]
+}
