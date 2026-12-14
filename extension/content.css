@@ -1,0 +1,22 @@
+/* Prefix "sponsor-skip-" so our class names never clash with YouTube's CSS. */
+.sponsor-skip-button {
+  position: absolute;
+  right: 16px;
+  bottom: 70px; /* sits above YouTube's control bar */
+  z-index: 100; /* above the video and YouTube's overlays */
+  padding: 8px 16px;
+  border: none;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #ffffff;
+  font-size: 14px;
+  cursor: pointer;
+}
+
+.sponsor-skip-button:hover {
+  background: rgba(0, 0, 0, 0.9);
+}
+
+.sponsor-skip-hidden {
+  display: none;
+}
