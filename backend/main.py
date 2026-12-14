@@ -1,21 +1,39 @@
+from typing import Literal
+
 from fastapi import FastAPI, HTTPException
 
 import cache
 import keyword_detector
+import ml_detector
 import transcript
 
 app = FastAPI(title="Sponsor Skip backend")
 
+# Both detector modules offer the same two things: METHOD_NAME and detect_segments().
+# So the endpoint can treat them the same way after picking one.
+DETECTORS = {
+    "keyword": keyword_detector,
+    "ml": ml_detector,
+}
+
 
 # "@app.get(...)" is a decorator: it registers the function below as the handler
 # for this URL. "{video_id}" in the path is passed in as the function argument.
+# "method" is not in the path, so FastAPI reads it from the query string
+# (?method=ml). Literal[...] allows only these values; anything else gets an
+# automatic 422 error. The default keeps the extension working unchanged.
 @app.get("/segments/{video_id}")
-def get_segments(video_id: str):
-    method = keyword_detector.METHOD_NAME
+def get_segments(video_id: str, method: Literal["keyword", "ml"] = "keyword"):
+    detector = DETECTORS[method]
+    method_name = detector.METHOD_NAME
 
-    cached_segments = cache.get_cached_segments(video_id, method)
+    cached_segments = cache.get_cached_segments(video_id, method_name)
     if cached_segments is not None:
-        return build_response(video_id, method, cached_segments)
+        return build_response(video_id, method_name, cached_segments)
+
+    # Checked before fetching the transcript, so no YouTube request is wasted.
+    if detector is ml_detector and not ml_detector.model_is_available():
+        raise HTTPException(status_code=503, detail="ML model not trained yet: run train_model.py")
 
     try:
         snippets = transcript.fetch_transcript(video_id)
@@ -23,10 +41,10 @@ def get_segments(video_id: str):
         # Not cached on purpose: a transcript may become available later.
         raise HTTPException(status_code=404, detail="No transcript available: " + str(error))
 
-    segments = keyword_detector.detect_segments(snippets)
+    segments = detector.detect_segments(snippets)
     # An empty list is cached too: "no sponsor found" is a real result.
-    cache.save_segments(video_id, method, segments)
-    return build_response(video_id, method, segments)
+    cache.save_segments(video_id, method_name, segments)
+    return build_response(video_id, method_name, segments)
 
 
 def build_response(video_id, method, segments):
