@@ -224,3 +224,7 @@ __marimo__/
 
 # Sponsor Skip backend cache
 backend/cache.sqlite3
+
+# Training data: transcripts are third-party content. Only data/video_ids.txt is committed.
+backend/data/videos/
+backend/data/skipped_video_ids.txt
