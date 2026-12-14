@@ -3,10 +3,14 @@
 // would be blocked by Chrome (CORS / Private Network Access). The service worker
 // runs in the extension's own context and is allowed to via "host_permissions".
 const BACKEND_URL = "http://localhost:8000";
+// Which detector the backend should use: "ml" or "keyword".
+// Change this one line to switch back to the keyword baseline.
+const DETECTION_METHOD = "ml";
 
 async function fetchSegments(videoId) {
   // encodeURIComponent makes sure odd characters in the id cannot break the URL.
-  const response = await fetch(BACKEND_URL + "/segments/" + encodeURIComponent(videoId));
+  const url = BACKEND_URL + "/segments/" + encodeURIComponent(videoId) + "?method=" + DETECTION_METHOD;
+  const response = await fetch(url);
   if (!response.ok) {
     throw new Error("Backend answered with status " + response.status);
   }
