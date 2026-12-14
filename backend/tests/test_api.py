@@ -3,6 +3,7 @@ from fastapi.testclient import TestClient
 
 import cache
 import main
+import ml_detector
 import transcript
 
 SPONSOR_TRANSCRIPT = [
@@ -66,3 +67,60 @@ def test_no_transcript_returns_404_and_is_not_cached(client, monkeypatch):
 
     assert response.status_code == 404
     assert cache.get_cached_segments("abc", "keyword-v1") is None
+
+
+def use_fake_ml_detector(monkeypatch):
+    """Replace the ML model by a fixed answer, so no model file is needed."""
+
+    def fake_detect_segments(snippets):
+        return [{"start": 100.0, "end": 130.0}]
+
+    monkeypatch.setattr(ml_detector, "model_is_available", lambda: True)
+    monkeypatch.setattr(ml_detector, "detect_segments", fake_detect_segments)
+
+
+def test_method_ml_uses_ml_detector(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: SPONSOR_TRANSCRIPT)
+    use_fake_ml_detector(monkeypatch)
+
+    response = client.get("/segments/abc?method=ml")
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "video_id": "abc",
+        "method": "ml-v1",
+        "segments": [{"start": 100.0, "end": 130.0}],
+    }
+
+
+def test_unknown_method_returns_422(client):
+    response = client.get("/segments/abc?method=foo")
+
+    assert response.status_code == 422
+
+
+def test_keyword_and_ml_results_are_cached_separately(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: SPONSOR_TRANSCRIPT)
+    use_fake_ml_detector(monkeypatch)
+
+    client.get("/segments/abc?method=keyword")
+    client.get("/segments/abc?method=ml")
+
+    assert cache.get_cached_segments("abc", "keyword-v1") == [{"start": 60.0, "end": 74.0}]
+    assert cache.get_cached_segments("abc", "ml-v1") == [{"start": 100.0, "end": 130.0}]
+
+
+def test_missing_model_returns_503_without_fetching_transcript(client, monkeypatch):
+    fetch_calls = []
+
+    def fake_fetch_transcript(video_id):
+        fetch_calls.append(video_id)
+        return SPONSOR_TRANSCRIPT
+
+    monkeypatch.setattr(transcript, "fetch_transcript", fake_fetch_transcript)
+    monkeypatch.setattr(ml_detector, "model_is_available", lambda: False)
+
+    response = client.get("/segments/abc?method=ml")
+
+    assert response.status_code == 503
+    assert fetch_calls == []

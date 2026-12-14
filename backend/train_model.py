@@ -191,10 +191,24 @@ def main():
     all_texts, all_labels = build_texts_and_labels(videos)
     final_pipeline = train_pipeline(all_texts, all_labels)
     ml_detector.MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
+    # Checked before saving: afterwards the file exists in any case.
+    overwrote_existing_model = ml_detector.MODEL_PATH.exists()
     # joblib saves Python objects (here the whole pipeline) to a file.
     joblib.dump(final_pipeline, ml_detector.MODEL_PATH)
     print()
     print("Saved model trained on all", len(videos), "videos to", ml_detector.MODEL_PATH)
+    print_version_reminder(overwrote_existing_model)
+
+
+def print_version_reminder(overwrote_existing_model):
+    method_name = ml_detector.METHOD_NAME
+    print()
+    if overwrote_existing_model:
+        print("WARNING: this replaced an existing " + method_name + " model.")
+        print("The cache still returns results of the OLD model under '" + method_name + "'.")
+    print("If this model is new (more data, other features or parameters), increase")
+    print("DETECTOR_VERSION in ml_detector.py (now " + str(ml_detector.DETECTOR_VERSION) + ") and run train_model.py again.")
+    print("Results of the new version are then cached separately.")
 
 
 if __name__ == "__main__":
