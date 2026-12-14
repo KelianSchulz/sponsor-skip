@@ -228,3 +228,7 @@ backend/cache.sqlite3
 # Training data: transcripts are third-party content. Only data/video_ids.txt is committed.
 backend/data/videos/
 backend/data/skipped_video_ids.txt
+
+# Trained model. Ignored until it is trained on the full dataset (~150 videos),
+# so no throw-away binaries end up in the git history.
+backend/models/

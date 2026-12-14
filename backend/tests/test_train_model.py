@@ -1,0 +1,88 @@
+import train_model
+
+
+def make_video(video_id, labelled_texts):
+    """labelled_texts: list of (text, is_sponsor) pairs."""
+    snippets = []
+    for index in range(len(labelled_texts)):
+        text, is_sponsor = labelled_texts[index]
+        snippets.append({"text": text, "start": index * 3.0, "duration": 3.0, "is_sponsor": is_sponsor})
+    return {"video_id": video_id, "sponsor_segments": [], "snippets": snippets}
+
+
+def make_fake_video(video_id):
+    return make_video(
+        video_id,
+        [
+            ("today we look at the engine", False),
+            ("the engine is old and slow", False),
+            ("we drive to the next town", False),
+            ("this video is sponsored by acme", True),
+            ("use code skip for a discount", True),
+            ("link in the description", True),
+            ("back to the engine now", False),
+            ("we drive home after that", False),
+            ("thanks for watching the video", False),
+        ],
+    )
+
+
+def test_split_puts_every_video_in_exactly_one_part():
+    videos = []
+    for number in range(10):
+        videos.append(make_fake_video("video" + str(number)))
+
+    train_videos, test_videos = train_model.split_videos(videos, 0.2, seed=1)
+
+    train_ids = set()
+    for video in train_videos:
+        train_ids.add(video["video_id"])
+    test_ids = set()
+    for video in test_videos:
+        test_ids.add(video["video_id"])
+    assert len(test_ids) == 2
+    assert len(train_ids) == 8
+    assert train_ids.isdisjoint(test_ids)
+
+
+def test_split_is_reproducible_with_same_seed():
+    videos = []
+    for number in range(10):
+        videos.append(make_fake_video("video" + str(number)))
+
+    first_train, first_test = train_model.split_videos(videos, 0.2, seed=1)
+    second_train, second_test = train_model.split_videos(videos, 0.2, seed=1)
+
+    assert first_test == second_test
+
+
+def test_labels_match_snippets():
+    texts, labels = train_model.build_texts_and_labels([make_fake_video("a")])
+
+    assert len(texts) == 9
+    assert labels == [0, 0, 0, 1, 1, 1, 0, 0, 0]
+
+
+def test_snippet_metrics():
+    metrics = train_model.snippet_metrics([1, 1, 0, 0], [1, 0, 1, 0])
+
+    assert metrics["true_positives"] == 1
+    assert metrics["false_positives"] == 1
+    assert metrics["false_negatives"] == 1
+    assert metrics["precision"] == 0.5
+    assert metrics["recall"] == 0.5
+
+
+def test_count_label_changes():
+    # Labels 0 0 0 1 1 1 0 0 0: one change into the sponsor part, one out of it.
+    assert train_model.count_label_changes([make_fake_video("a")]) == 2
+
+
+def test_trained_pipeline_recognises_sponsor_text():
+    videos = [make_fake_video("a"), make_fake_video("b"), make_fake_video("c")]
+    texts, labels = train_model.build_texts_and_labels(videos)
+
+    pipeline = train_model.train_pipeline(texts, labels)
+
+    predictions = pipeline.predict(["this video is sponsored by acme use code skip", "the engine is old and slow"])
+    assert list(predictions) == [1, 0]
