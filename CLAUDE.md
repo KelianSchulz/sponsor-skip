@@ -13,6 +13,8 @@ and code review. I want to understand every line that gets merged.
 - `backend/` – Python 3, FastAPI, SQLite as cache
 - Transcripts: `youtube-transcript-api`
 - Sponsor labels for training: public SponsorBlock API (sponsor.ajay.app)
+- Optional for dataset collection: YouTube Data API v3 (language pre-check),
+  key in `backend/.env` (see `backend/.env.example`)
 - ML (from v2b step 2): scikit-learn
 - Tests: pytest (backend)
 
