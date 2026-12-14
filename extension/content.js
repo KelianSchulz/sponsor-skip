@@ -1,15 +1,17 @@
-// v1: one hard-coded test video with one hard-coded sponsor segment.
-// In v2 these values will come from the backend.
-const TEST_VIDEO_ID = "EFaaIQ3Dv4E";
-const SEGMENT_START_SECONDS = 625;
-const SEGMENT_END_SECONDS = 741;
-
+// v2: sponsor segments come from the local backend (via background.js).
 const HIDDEN_CLASS = "sponsor-skip-hidden";
 
 // The video element we already attached our listener to.
 // Remembered so we never attach the same listener twice.
 let videoWithListener = null;
 let skipButton = null;
+
+// Which video the segments below belong to, and the segments themselves
+// as a list of {start, end} in seconds.
+let currentVideoId = null;
+let currentSegments = [];
+// The segment we are currently inside, so the click knows where to jump.
+let activeSegment = null;
 
 function getCurrentVideoId() {
   // URLSearchParams parses the "?v=...&t=..." part of the URL for us.
@@ -34,7 +36,10 @@ function createSkipButton(player, video) {
   button.className = "sponsor-skip-button " + HIDDEN_CLASS;
 
   button.addEventListener("click", function () {
-    video.currentTime = SEGMENT_END_SECONDS;
+    if (activeSegment === null) {
+      return;
+    }
+    video.currentTime = activeSegment.end;
     hideButton();
   });
 
@@ -43,31 +48,65 @@ function createSkipButton(player, video) {
   return button;
 }
 
+function findSegmentAt(timeInSeconds) {
+  for (const segment of currentSegments) {
+    if (timeInSeconds >= segment.start && timeInSeconds < segment.end) {
+      return segment;
+    }
+  }
+  return null;
+}
+
 function onTimeUpdate(event) {
   const video = event.target;
 
-  // YouTube reuses the same <video> element when you navigate to another video,
-  // so this listener keeps firing there too. Check the URL every time.
-  if (getCurrentVideoId() !== TEST_VIDEO_ID) {
+  // YouTube reuses the same <video> element when you navigate to another video.
+  // Segments of the previous video must not be used for the new one.
+  if (getCurrentVideoId() !== currentVideoId) {
+    activeSegment = null;
     hideButton();
     return;
   }
 
-  const isInSegment =
-    video.currentTime >= SEGMENT_START_SECONDS &&
-    video.currentTime < SEGMENT_END_SECONDS;
-
-  if (isInSegment) {
+  activeSegment = findSegmentAt(video.currentTime);
+  if (activeSegment !== null) {
     showButton();
   } else {
     hideButton();
   }
 }
 
+function loadSegments(videoId) {
+  currentVideoId = videoId;
+  currentSegments = [];
+  activeSegment = null;
+  hideButton();
+
+  chrome.runtime.sendMessage({ type: "getSegments", videoId: videoId }, function (response) {
+    // The user may have clicked to another video while we were waiting.
+    if (videoId !== currentVideoId) {
+      return;
+    }
+    if (!response || !response.ok) {
+      console.warn("[Sponsor Skip] Could not load segments for " + videoId, response);
+      return;
+    }
+    currentSegments = response.segments;
+  });
+}
+
 function setUp() {
-  if (getCurrentVideoId() !== TEST_VIDEO_ID) {
+  const videoId = getCurrentVideoId();
+  if (videoId === null) {
+    // Not a watch page (e.g. home page or search results).
+    currentVideoId = null;
+    currentSegments = [];
     hideButton();
     return;
+  }
+
+  if (videoId !== currentVideoId) {
+    loadSegments(videoId);
   }
 
   const player = document.querySelector("#movie_player");
