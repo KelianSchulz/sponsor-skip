@@ -221,3 +221,6 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# Sponsor Skip backend cache
+backend/cache.sqlite3
