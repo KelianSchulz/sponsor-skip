@@ -1,0 +1,33 @@
+// Background service worker: the only part of the extension that talks to the backend.
+// Content scripts run in youtube.com's context, so a fetch to localhost from there
+// would be blocked by Chrome (CORS / Private Network Access). The service worker
+// runs in the extension's own context and is allowed to via "host_permissions".
+const BACKEND_URL = "http://localhost:8000";
+
+async function fetchSegments(videoId) {
+  // encodeURIComponent makes sure odd characters in the id cannot break the URL.
+  const response = await fetch(BACKEND_URL + "/segments/" + encodeURIComponent(videoId));
+  if (!response.ok) {
+    throw new Error("Backend answered with status " + response.status);
+  }
+  const data = await response.json();
+  return data.segments;
+}
+
+chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
+  if (message.type !== "getSegments") {
+    return false;
+  }
+
+  fetchSegments(message.videoId)
+    .then(function (segments) {
+      sendResponse({ ok: true, segments: segments });
+    })
+    .catch(function (error) {
+      sendResponse({ ok: false, error: String(error) });
+    });
+
+  // Returning true tells Chrome "I will call sendResponse later" (after the fetch).
+  // Without it, the message channel would close immediately and the answer gets lost.
+  return true;
+});
