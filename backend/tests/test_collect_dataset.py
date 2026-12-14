@@ -82,3 +82,100 @@ def test_random_hash_prefix_is_four_hex_characters_and_reproducible():
     assert len(first) == 4
     assert int(first, 16) >= 0
     assert first == second
+
+
+def test_load_env_file_reads_keys_and_ignores_comments(tmp_path):
+    env_file = tmp_path / ".env"
+    env_file.write_text("# a comment\n\n YOUTUBE_API_KEY = abc123 \nOTHER=x=y\n")
+
+    values = collect_dataset.load_env_file(env_file)
+
+    assert values == {"YOUTUBE_API_KEY": "abc123", "OTHER": "x=y"}
+
+
+def test_load_env_file_missing_file_gives_empty_dict(tmp_path):
+    assert collect_dataset.load_env_file(tmp_path / "missing.env") == {}
+
+
+def test_api_key_from_environment_wins_over_env_file(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("YOUTUBE_API_KEY=from_file\n")
+    monkeypatch.setattr(collect_dataset, "ENV_FILE", env_file)
+    monkeypatch.setenv("YOUTUBE_API_KEY", "from_terminal")
+
+    assert collect_dataset.get_youtube_api_key() == "from_terminal"
+
+
+def test_api_key_from_env_file(tmp_path, monkeypatch):
+    env_file = tmp_path / ".env"
+    env_file.write_text("YOUTUBE_API_KEY=from_file\n")
+    monkeypatch.setattr(collect_dataset, "ENV_FILE", env_file)
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+
+    assert collect_dataset.get_youtube_api_key() == "from_file"
+
+
+def test_no_api_key_gives_none(tmp_path, monkeypatch):
+    # An empty value, as in .env.example, counts as "no key".
+    env_file = tmp_path / ".env"
+    env_file.write_text("YOUTUBE_API_KEY=\n")
+    monkeypatch.setattr(collect_dataset, "ENV_FILE", env_file)
+    monkeypatch.delenv("YOUTUBE_API_KEY", raising=False)
+
+    assert collect_dataset.get_youtube_api_key() is None
+
+
+def test_classify_language():
+    assert collect_dataset.classify_language("en") == "english"
+    assert collect_dataset.classify_language("en-US") == "english"
+    assert collect_dataset.classify_language("en-GB") == "english"
+    assert collect_dataset.classify_language("de") == "other"
+    assert collect_dataset.classify_language("es") == "other"
+    assert collect_dataset.classify_language(None) == "unknown"
+    assert collect_dataset.classify_language("") == "unknown"
+
+
+def test_split_into_batches():
+    items = list(range(120))
+
+    batches = collect_dataset.split_into_batches(items, 50)
+
+    assert len(batches) == 3
+    assert len(batches[0]) == 50
+    assert len(batches[2]) == 20
+    assert collect_dataset.split_into_batches([], 50) == []
+
+
+def test_filter_by_language_keeps_english_and_unknown(monkeypatch):
+    def fake_fetch_video_languages(video_ids, api_key):
+        # "gone" is missing on purpose, like a deleted or private video.
+        return {"english": "en-US", "silent": None, "german": "de"}
+
+    monkeypatch.setattr(collect_dataset, "fetch_video_languages", fake_fetch_video_languages)
+
+    kept, skipped, counts = collect_dataset.filter_by_language(["english", "silent", "german", "gone"], "key")
+
+    assert kept == ["english", "silent"]
+    assert skipped == ["german", "gone"]
+    assert counts == {"english": 1, "unknown": 1, "other": 1, "not found": 1}
+
+
+def test_filter_by_language_asks_in_batches_of_50(monkeypatch):
+    calls = []
+
+    def fake_fetch_video_languages(video_ids, api_key):
+        calls.append(len(video_ids))
+        languages = {}
+        for video_id in video_ids:
+            languages[video_id] = "en"
+        return languages
+
+    monkeypatch.setattr(collect_dataset, "fetch_video_languages", fake_fetch_video_languages)
+    video_ids = []
+    for number in range(120):
+        video_ids.append("video" + str(number))
+
+    kept, skipped, counts = collect_dataset.filter_by_language(video_ids, "key")
+
+    assert calls == [50, 50, 20]
+    assert len(kept) == 120
