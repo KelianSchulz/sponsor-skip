@@ -18,7 +18,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from youtube_transcript_api import CouldNotRetrieveTranscript, RequestBlocked
+from youtube_transcript_api import CouldNotRetrieveTranscript
 
 import transcript
 
@@ -339,7 +339,7 @@ def collect(target_count, seed, delay_seconds):
             time.sleep(delay_seconds)
             try:
                 snippets = transcript.fetch_transcript(video_id, languages=ENGLISH_LANGUAGES)
-            except RequestBlocked:
+            except transcript.TranscriptBlockedError:
                 # Continuing would only make the block longer. Saved videos are kept.
                 print("YouTube is blocking requests from this IP. Stopping; try again later.")
                 write_video_ids_file()

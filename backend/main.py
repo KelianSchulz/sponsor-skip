@@ -40,6 +40,9 @@ def get_segments(video_id: str, method: Literal["keyword", "ml"] = "keyword"):
     except transcript.TranscriptUnavailableError as error:
         # Not cached on purpose: a transcript may become available later.
         raise HTTPException(status_code=404, detail="No transcript available: " + str(error))
+    except transcript.TranscriptBlockedError:
+        # 503 = "temporarily unavailable". Not cached: the block usually ends after a while.
+        raise HTTPException(status_code=503, detail="YouTube is blocking transcript requests, try again later")
 
     segments = detector.detect_segments(snippets)
     # An empty list is cached too: "no sponsor found" is a real result.

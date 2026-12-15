@@ -1,5 +1,6 @@
 import pytest
 from fastapi.testclient import TestClient
+from youtube_transcript_api import IpBlocked
 
 import cache
 import keyword_detector
@@ -68,6 +69,32 @@ def test_no_transcript_returns_404_and_is_not_cached(client, monkeypatch):
 
     assert response.status_code == 404
     assert cache.get_cached_segments("abc", "keyword-v1") is None
+
+
+def test_youtube_block_returns_503_and_is_not_cached(client, monkeypatch):
+    def fake_fetch_transcript(video_id):
+        raise transcript.TranscriptBlockedError("ip blocked")
+
+    monkeypatch.setattr(transcript, "fetch_transcript", fake_fetch_transcript)
+
+    response = client.get("/segments/abc")
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "YouTube is blocking transcript requests, try again later"}
+    assert cache.get_cached_segments("abc", "keyword-v1") is None
+
+
+def test_ip_block_from_library_returns_503(client, monkeypatch):
+    # Fakes only the library class, so the real fetch_transcript has to translate the error.
+    class BlockedApi:
+        def fetch(self, video_id, languages):
+            raise IpBlocked(video_id)
+
+    monkeypatch.setattr(transcript, "YouTubeTranscriptApi", BlockedApi)
+
+    response = client.get("/segments/abc")
+
+    assert response.status_code == 503
 
 
 def use_fake_ml_detector(monkeypatch):
