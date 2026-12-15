@@ -156,8 +156,30 @@ def test_filter_by_language_keeps_english_and_unknown(monkeypatch):
     kept, skipped, counts = collect_dataset.filter_by_language(["english", "silent", "german", "gone"], "key")
 
     assert kept == ["english", "silent"]
-    assert skipped == ["german", "gone"]
+    assert skipped == [("german", "other:de"), ("gone", "not-found")]
     assert counts == {"english": 1, "unknown": 1, "other": 1, "not found": 1}
+
+
+def test_read_skipped_ids_accepts_lines_with_and_without_reason(tmp_path):
+    skip_file = tmp_path / "skipped.txt"
+    # "old1" is the format from before reasons existed and must stay valid.
+    skip_file.write_text("old1\nnew1 other:de\n\nnew2 transcript:NoTranscriptFound\n")
+
+    assert collect_dataset.read_skipped_ids(skip_file) == {"old1", "new1", "new2"}
+
+
+def test_read_skipped_ids_missing_file_gives_empty_set(tmp_path):
+    assert collect_dataset.read_skipped_ids(tmp_path / "missing.txt") == set()
+
+
+def test_remember_skipped_video_appends_id_and_reason(tmp_path, monkeypatch):
+    skip_file = tmp_path / "skipped.txt"
+    monkeypatch.setattr(collect_dataset, "SKIPPED_IDS_FILE", skip_file)
+
+    collect_dataset.remember_skipped_video("abc123", "other:de")
+    collect_dataset.remember_skipped_video("xyz789", "not-found")
+
+    assert skip_file.read_text() == "abc123 other:de\nxyz789 not-found\n"
 
 
 def test_filter_by_language_asks_in_batches_of_50(monkeypatch):
