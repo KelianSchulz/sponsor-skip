@@ -14,7 +14,7 @@ import segment_merging
 # (more data, new features, new parameters). The cache key (METHOD_NAME) and the
 # model file name (MODEL_PATH) are both built from it, so a new version never
 # gets cached results of the old one. train_model.py reminds you of this.
-DETECTOR_VERSION = 2
+DETECTOR_VERSION = 3
 METHOD_NAME = "ml-v" + str(DETECTOR_VERSION)
 
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")

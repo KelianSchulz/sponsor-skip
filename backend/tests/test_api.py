@@ -2,6 +2,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import cache
+import keyword_detector
 import main
 import ml_detector
 import transcript
@@ -88,7 +89,8 @@ def test_method_ml_uses_ml_detector(client, monkeypatch):
     assert response.status_code == 200
     assert response.json() == {
         "video_id": "abc",
-        "method": "ml-v1",
+        # Read from the module so a DETECTOR_VERSION bump doesn't break the test.
+        "method": ml_detector.METHOD_NAME,
         "segments": [{"start": 100.0, "end": 130.0}],
     }
 
@@ -106,8 +108,8 @@ def test_keyword_and_ml_results_are_cached_separately(client, monkeypatch):
     client.get("/segments/abc?method=keyword")
     client.get("/segments/abc?method=ml")
 
-    assert cache.get_cached_segments("abc", "keyword-v1") == [{"start": 60.0, "end": 74.0}]
-    assert cache.get_cached_segments("abc", "ml-v1") == [{"start": 100.0, "end": 130.0}]
+    assert cache.get_cached_segments("abc", keyword_detector.METHOD_NAME) == [{"start": 60.0, "end": 74.0}]
+    assert cache.get_cached_segments("abc", ml_detector.METHOD_NAME) == [{"start": 100.0, "end": 130.0}]
 
 
 def test_missing_model_returns_503_without_fetching_transcript(client, monkeypatch):
