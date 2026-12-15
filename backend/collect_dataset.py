@@ -166,6 +166,7 @@ def filter_by_language(video_ids, api_key):
 
     Kept: English or no language set (the transcript request decides those).
     Skipped: another language, or not returned by the API (deleted/private).
+    ids_to_skip holds (video_id, reason) tuples, e.g. ("abc123", "other:de").
     """
     ids_to_keep = []
     ids_to_skip = []
@@ -176,12 +177,13 @@ def filter_by_language(video_ids, api_key):
         for video_id in batch:
             if video_id not in languages:
                 counts["not found"] += 1
-                ids_to_skip.append(video_id)
+                ids_to_skip.append((video_id, "not-found"))
                 continue
-            category = classify_language(languages[video_id])
+            language = languages[video_id]
+            category = classify_language(language)
             counts[category] += 1
             if category == "other":
-                ids_to_skip.append(video_id)
+                ids_to_skip.append((video_id, "other:" + language))
             else:
                 ids_to_keep.append(video_id)
 
@@ -230,13 +232,19 @@ def label_snippets(snippets, sponsor_segments):
     return labelled_snippets
 
 
-def read_id_set(file_path):
+def read_skipped_ids(file_path):
+    """Return the set of video IDs in the skip file.
+
+    A line is "<video_id> <reason>". Only the first word is used, so older lines
+    that contain just the ID (written before reasons existed) still count.
+    """
     if not file_path.exists():
         return set()
     ids = set()
     for line in file_path.read_text().splitlines():
-        if line.strip() != "":
-            ids.add(line.strip())
+        words = line.split()
+        if len(words) > 0:
+            ids.add(words[0])
     return ids
 
 
@@ -248,9 +256,10 @@ def saved_video_ids():
     return ids
 
 
-def remember_skipped_video(video_id):
+def remember_skipped_video(video_id, reason):
+    # The reason is only for humans reading the file; read_skipped_ids ignores it.
     with open(SKIPPED_IDS_FILE, "a") as file:
-        file.write(video_id + "\n")
+        file.write(video_id + " " + reason + "\n")
 
 
 def save_video(video_id, sponsor_segments, labelled_snippets):
@@ -274,7 +283,7 @@ def collect(target_count, seed, delay_seconds):
     # Own generator with a fixed seed: same prefixes in the same order on every run.
     random_generator = random.Random(seed)
     done_ids = saved_video_ids()
-    skipped_ids = read_id_set(SKIPPED_IDS_FILE)
+    skipped_ids = read_skipped_ids(SKIPPED_IDS_FILE)
     print("Already saved:", len(done_ids), "videos. Target:", target_count)
 
     api_key = get_youtube_api_key()
@@ -316,8 +325,9 @@ def collect(target_count, seed, delay_seconds):
                 counts["other"], "other,",
                 counts["not found"], "not found",
             )
-            for video_id in language_skipped_ids:
-                remember_skipped_video(video_id)
+            # "for a, b in ..." unpacks each (video_id, reason) tuple into two variables.
+            for video_id, reason in language_skipped_ids:
+                remember_skipped_video(video_id, reason)
                 skipped_ids.add(video_id)
 
         for video_id in open_ids:
@@ -337,7 +347,7 @@ def collect(target_count, seed, delay_seconds):
             except (transcript.TranscriptUnavailableError, CouldNotRetrieveTranscript) as error:
                 # No English transcript, age restriction, unplayable video, ...
                 print("  skip", video_id, "-", type(error).__name__)
-                remember_skipped_video(video_id)
+                remember_skipped_video(video_id, "transcript:" + type(error).__name__)
                 skipped_ids.add(video_id)
                 continue
 
