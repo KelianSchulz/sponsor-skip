@@ -90,3 +90,20 @@ def test_missing_model_file_raises(monkeypatch, tmp_path):
     assert embed_detector.model_is_available() is False
     with pytest.raises(embed_detector.ModelNotAvailableError):
         embed_detector.load_model()
+
+
+def test_language_threshold_is_used_for_that_language(fake_models, monkeypatch):
+    # Probability 0.6 ("unsure"): below the default 0.7, above a German 0.55.
+    model = {"classifier": FakeClassifier(), "threshold": 0.7, "thresholds_by_language": {"de": 0.55}}
+    monkeypatch.setattr(embed_detector, "_loaded_model", model)
+    snippets = make_timed_snippets([("unsure one", 60.0), ("unsure two", 64.0), ("unsure three", 68.0)])
+
+    assert embed_detector.detect_segments(snippets, "de") == [{"start": 60.0, "end": 72.0}]
+    assert embed_detector.detect_segments(snippets, "en") == []
+    assert embed_detector.detect_segments(snippets) == []
+
+
+def test_model_without_language_thresholds_uses_default():
+    model = {"classifier": None, "threshold": 0.9}
+
+    assert embed_detector.threshold_for_language(model, "de") == 0.9

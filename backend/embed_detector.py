@@ -8,7 +8,9 @@ reads. TF-IDF (ml_detector) cannot do that: it only knows the words it has seen.
 
 Snippet windows and the gap/length rules are the same as in ml_detector. The
 threshold is not: it is chosen per model on validation videos (train_model.py)
-and saved in the model file.
+and saved in the model file. German gets its own threshold (calibrate_language.py),
+because the classifier is less sure on German text: on the German calibration
+videos the sponsor reads mostly scored 0.5–0.9, below the English threshold 0.90.
 """
 
 from pathlib import Path
@@ -20,12 +22,16 @@ import segment_merging
 
 # Own version, independent of ml_detector. Bump it for every newly trained
 # classifier or a different embedding model; cache key and file name follow.
-DETECTOR_VERSION = 2
+DETECTOR_VERSION = 3
 METHOD_NAME = "embed-v" + str(DETECTOR_VERSION)
 
 # Only the small Logistic Regression and its threshold are saved here (and
 # committed). The embedding model is downloaded from Hugging Face on first use instead.
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")
+
+# main.py and evaluate.py pass the transcript language only to detectors that
+# set this, because the threshold depends on it.
+USES_LANGUAGE = True
 
 # Trained on 50+ languages, small enough (~0.5 GB) to run on a laptop CPU.
 EMBEDDING_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
@@ -47,10 +53,12 @@ def model_is_available():
 
 
 def load_model():
-    """Return {"classifier": trained Logistic Regression, "threshold": float}.
+    """Return {"classifier": ..., "threshold": float, "thresholds_by_language": {"de": float}}.
 
-    The threshold belongs to the model: it was calibrated for exactly this
-    classifier, and a retrained classifier needs its own.
+    The thresholds belong to the model: they were calibrated for exactly this
+    classifier, and a retrained classifier needs its own. "threshold" is the
+    English one (from train_model.py); "thresholds_by_language" is added by
+    calibrate_language.py and can be missing in a freshly trained model.
     """
     global _loaded_model
     if _loaded_model is None:
@@ -81,8 +89,21 @@ def embed_texts(texts):
     return model.encode(texts, batch_size=EMBEDDING_BATCH_SIZE, show_progress_bar=show_progress_bar)
 
 
-def detect_segments(snippets):
-    """Return a list of {"start": seconds, "end": seconds} sponsor segments."""
+def threshold_for_language(model, language):
+    """Return the threshold calibrated for this language, or the English default."""
+    # .get(key, default) returns the default instead of failing when the key is missing.
+    thresholds_by_language = model.get("thresholds_by_language", {})
+    if language in thresholds_by_language:
+        return thresholds_by_language[language]
+    # No own threshold (English, unknown language, or not calibrated yet).
+    return model["threshold"]
+
+
+def detect_segments(snippets, language=None):
+    """Return a list of {"start": seconds, "end": seconds} sponsor segments.
+
+    language: "en", "de", ... (the transcript language); None uses the default threshold.
+    """
     if len(snippets) == 0:
         return []
 
@@ -94,7 +115,7 @@ def detect_segments(snippets):
     return segment_merging.segments_from_probabilities(
         snippets,
         probabilities,
-        model["threshold"],
+        threshold_for_language(model, language),
         ml_detector.MAX_GAP_SECONDS,
         ml_detector.MIN_SEGMENT_SECONDS,
     )
