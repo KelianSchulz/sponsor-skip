@@ -228,3 +228,5 @@ backend/cache.sqlite3
 # Training data: transcripts are third-party content. Only data/video_ids.txt is committed.
 backend/data/videos/
 backend/data/skipped_video_ids.txt
+# Evaluation transcripts: same reason. Only data/eval/{language}/video_ids.txt is committed.
+backend/data/eval/*/*.json
