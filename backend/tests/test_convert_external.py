@@ -89,6 +89,17 @@ def test_is_candidate_needs_original_language_and_no_exclusion():
     assert not convert_external.is_candidate("unknown", "de", "de", original_languages, set())
 
 
+def test_guess_language_from_title():
+    assert convert_external.guess_language_from_title("Der einfachste Homeserver") == "de"
+    assert convert_external.guess_language_from_title("Wie endet das Universum?") == "de"
+    assert convert_external.guess_language_from_title("Größter COD-Leak") == "de"
+    assert convert_external.guess_language_from_title("How to fix the BEST bike") == "en"
+    # No hint or a tie: unknown, so the video is not used.
+    assert convert_external.guess_language_from_title("MEME HUNTERS") is None
+    assert convert_external.guess_language_from_title("die the") is None
+    assert convert_external.guess_language_from_title(None) is None
+
+
 def test_read_id_list_ignores_empty_lines_and_missing_file(tmp_path):
     ids_file = tmp_path / "ids.txt"
     ids_file.write_text("a\n\n b \n")

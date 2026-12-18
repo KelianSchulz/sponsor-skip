@@ -31,6 +31,18 @@ DATA_DIR = Path(__file__).parent / "data"
 DELAY_SECONDS = 0.2
 # Lives next to the converted videos (gitignored like them).
 NO_SPONSOR_FILE_NAME = "no_sponsor_ids.txt"
+# Short words that are common in titles of one language and rare in the other.
+TITLE_WORDS = {
+    "de": {
+        "der", "die", "das", "und", "ist", "ein", "eine", "nicht", "mit", "für", "von", "zu", "den",
+        "dem", "im", "auf", "wie", "was", "wird", "ich", "ihr", "wir", "warum", "wieso", "jetzt",
+        "dieses", "diese", "über", "aus", "noch", "nur", "kein", "keine", "sich", "es",
+    },
+    "en": {
+        "the", "and", "is", "of", "to", "in", "for", "with", "how", "why", "what", "this", "my",
+        "you", "your", "it", "on", "at", "a", "an", "are", "can", "i", "we", "best", "from",
+    },
+}
 
 
 def ids_in_folder(folder):
@@ -158,17 +170,57 @@ def base_language(language_code):
     return None
 
 
+def guess_language_from_title(title):
+    """ "de", "en" or None, from short function words in the video title.
+
+    Used only when the metadata has no language: that is the case for about 40 %
+    of the videos (e.g. most German news and gaming channels), so without this
+    fallback almost no German video would be found.
+    """
+    if title is None:
+        return None
+    hit_counts = {}
+    for language in TITLE_WORDS:
+        hit_counts[language] = 0
+    for word in title.lower().split():
+        # Strip punctuation at the edges, e.g. "Test:" -> "test".
+        word = word.strip(".,:;!?\"'()[]|-–")
+        for language in TITLE_WORDS:
+            if word in TITLE_WORDS[language]:
+                hit_counts[language] += 1
+    # Umlauts and ß are a strong hint for German.
+    for character in "äöüß":
+        if character in title.lower():
+            hit_counts["de"] += 1
+    best_language = None
+    best_count = 0
+    for language in hit_counts:
+        if hit_counts[language] > best_count:
+            best_language = language
+            best_count = hit_counts[language]
+        elif hit_counts[language] == best_count:
+            # A tie means we cannot tell.
+            best_language = None
+    if best_count == 0:
+        return None
+    return best_language
+
+
 def load_original_languages(source_dir):
     """video_id -> spoken language from the metadata files (to skip auto-translated captions)."""
     import pyarrow.parquet
 
     languages = {}
     for parquet_file in sorted((source_dir / "video_metadata").glob("*.parquet")):
-        table = pyarrow.parquet.read_table(parquet_file, columns=["id", "language"])
+        table = pyarrow.parquet.read_table(parquet_file, columns=["id", "language", "title"])
         ids = table.column("id").to_pylist()
         video_languages = table.column("language").to_pylist()
+        titles = table.column("title").to_pylist()
         for index in range(len(ids)):
-            languages[ids[index]] = base_language(video_languages[index])
+            if video_languages[index] is None:
+                languages[ids[index]] = guess_language_from_title(titles[index])
+            else:
+                languages[ids[index]] = base_language(video_languages[index])
     return languages
 
 

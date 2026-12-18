@@ -147,6 +147,21 @@ two folders):
 German collection needs `YOUTUBE_API_KEY` in `.env` (language pre-check), because only a few percent of SponsorBlock
 videos are German.
 
+Without any YouTube request, more German (and English) videos come from the timed captions of the
+[ScriptSmith/sponsorblock-youtube-metadata-2024](https://huggingface.co/datasets/ScriptSmith/sponsorblock-youtube-metadata-2024)
+dataset (CC BY 4.0; parquet files in `data/external/scriptsmith/subtitles/` and `video_metadata/`), labelled with SponsorBlock:
+
+```bash
+.venv/bin/python convert_external.py --language de --max-videos 100000   # all German videos -> data/external/videos_de/
+.venv/bin/python build_external_eval.py --language de --calib-total 25    # -> data/eval/de_calib (25) + data/eval/de_ext (rest)
+.venv/bin/python convert_external.py --language en --max-videos 100000 --max-minutes 10 --delay 0.1   # more English training data
+.venv/bin/python check_splits.py                  # fails if a video is in training, calibration and/or test at once
+```
+
+The whole dataset has only 113 German caption tracks; 75 original-German videos have SponsorBlock sponsor segments
+(60 in `de_ext`, 15 added to `de_calib`). Many come from few channels (e.g. GameStar, Mark Reicher), so German
+numbers say more about these channels than about German YouTube in general.
+
 `train_model.py` writes a model **only with `--save`**. Without it, it measures, prints the comparison table and ends
 with `Nothing saved. Use --save to write models/embed-vN.joblib`. This way an experiment can never overwrite the
 committed model by accident. Before saving a new model, increase `DETECTOR_VERSION` in `embed_detector.py`, so the cache
