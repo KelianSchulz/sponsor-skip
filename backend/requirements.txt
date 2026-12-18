@@ -7,3 +7,5 @@ scikit-learn==1.10.0
 # For the embed detector. The embedding model itself is downloaded on first use.
 sentence-transformers==6.3.0
 torch==2.16.0
+# Only for plot_results.py (the README chart).
+matplotlib==3.11.2

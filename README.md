@@ -127,6 +127,20 @@ cp .env.example .env                              # optional: add a YouTube Data
 .venv/bin/python evaluate.py --english-test-split # segment-level evaluation, see Evaluation (v3)
 ```
 
+Evaluation sets (videos that must never be used for training; `collect_dataset.py` refuses to start if one video is in
+two folders):
+
+```bash
+.venv/bin/python collect_dataset.py --language de --output-dir data/eval/de_calib --count 10 --delay 10  # German threshold calibration only
+.venv/bin/python collect_dataset.py --language de --output-dir data/eval/de --count 20 --delay 10        # German test set
+.venv/bin/python collect_dataset.py --language en --output-dir data/eval/en --count 25 --delay 10        # English test set
+.venv/bin/python evaluate.py --per-video          # evaluates data/eval/en and data/eval/de (never de_calib)
+.venv/bin/python plot_results.py ../docs/results.json ../docs/results.png   # chart for this README
+```
+
+German collection needs `YOUTUBE_API_KEY` in `.env` (language pre-check), because only a few percent of SponsorBlock
+videos are German.
+
 `train_model.py` writes a model **only with `--save`**. Without it, it measures, prints the comparison table and ends
 with `Nothing saved. Use --save to write models/embed-vN.joblib`. This way an experiment can never overwrite the
 committed model by accident. Before saving a new model, increase `DETECTOR_VERSION` in `embed_detector.py`, so the cache
@@ -292,6 +306,11 @@ Metrics, all computed from time overlap in seconds:
 | de | embed | 4 | 0 | 0 | 0.48 | 0.72 | 0.51 | 0.12 | 0.74 | 0.20 | 0.50 (2/4) |
 
 Produced with `evaluate.py --english-test-split` (`keyword-v3`, `ml-v3`, `embed-v3`).
+
+![Precision and recall per method and language (pooled, segment level, preliminary)](docs/results.png)
+
+*Pooled precision and recall from the table above. Drawn by `backend/plot_results.py` from `docs/results.json`;
+"–" means undefined (keyword detected nothing in German).*
 
 - **"mean/video"** averages the per-video values (videos where a value is undefined are left out, "–" = no value at
   all); **"pooled"** adds up the seconds of all videos first, so long videos weigh more.
