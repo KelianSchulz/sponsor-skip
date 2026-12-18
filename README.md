@@ -58,7 +58,7 @@ flowchart LR
 - **Detectors** (`keyword_detector.py`, `ml_detector.py`, `embed_detector.py`): turn the transcript into segments, see
   [The three detectors](#the-three-detectors).
 - **Cache** (`backend/cache.py`): SQLite with key `(video_id, method)`. The method name carries a version
-  (`keyword-v4`, `ml-v3`, `embed-v3`), so a retrained model never serves results of the old one. "No sponsor found" is
+  (`keyword-v4`, `ml-v4`, `embed-v4`), so a retrained model never serves results of the old one. "No sponsor found" is
   cached too, because it is a real result. A missing transcript or a YouTube block is not cached, because both can
   change later.
 
@@ -74,7 +74,7 @@ flowchart LR
 | `backend/segment_merging.py` | Merges sponsor snippets into segments (shared by all detectors) |
 | `backend/cache.py` | SQLite cache |
 | `backend/collect_dataset.py` | Builds the training dataset from SponsorBlock labels |
-| `backend/train_model.py` | Calibrates and compares `ml` and `embed` on the same split; saves the `embed` model only with `--save` |
+| `backend/train_model.py` | Calibrates and compares `ml` and `embed` on the same split; saves both models only with `--save` |
 | `backend/evaluate.py` | Segment-level evaluation of all three detectors (v3) |
 
 ## Setup and running locally
@@ -100,7 +100,7 @@ curl "http://localhost:8000/segments/<video_id>?method=auto"    # best detector 
 
 `method=auto` picks the detector by transcript language (`AUTO_METHOD_BY_LANGUAGE` in `backend/main.py`: currently
 `en` → `ml`, `de` and others → `keyword`, chosen by pooled F1 in the evaluation below). The response's `method` field
-names the detector that actually ran (e.g. `ml-v3`). If the chosen model file is missing, `auto` falls back to
+names the detector that actually ran (e.g. `ml-v4`). If the chosen model file is missing, `auto` falls back to
 `keyword` instead of answering `503`.
 
 The trained classifiers for `ml` and `embed` are in `backend/models/`. The embedding model used by `embed`
@@ -129,8 +129,11 @@ cp .env.example .env                              # optional: add a YouTube Data
 .venv/bin/python collect_dataset.py --count 150 --delay 10
 .venv/bin/python train_model.py                   # calibrates and compares ml and embed, writes nothing
 .venv/bin/python train_model.py --method embed    # only one of them
-.venv/bin/python train_model.py --save            # same, and saves the embed model (incl. German threshold from data/eval/de_calib) to models/embed-vN.joblib
+.venv/bin/python train_model.py --save            # same, and saves models/ml-vN.joblib and models/embed-vN.joblib (incl. German threshold from data/eval/de_calib)
+.venv/bin/python train_model.py --save --external-dir data/external/videos_en --embedding-cache /tmp/emb   # how ml-v4/embed-v4 were trained
 .venv/bin/python evaluate.py --english-test-split # segment-level evaluation, see Evaluation (v3)
+.venv/bin/python evaluate.py --english-test-split --external-dir data/external/videos_en --eval-folders de de_ext   # v4 rows
+.venv/bin/python evaluate.py --english-test-split --ml-model models/ml-v3.joblib --embed-model models/embed-v3.joblib --eval-folders de de_ext   # v3 rows
 ```
 
 Evaluation sets (videos that must never be used for training; `collect_dataset.py` refuses to start if one video is in
@@ -164,9 +167,11 @@ numbers say more about these channels than about German YouTube in general.
 
 `train_model.py` writes a model **only with `--save`**. Without it, it measures, prints the comparison table and ends
 with `Nothing saved. Use --save to write models/embed-vN.joblib`. This way an experiment can never overwrite the
-committed model by accident. Before saving a new model, increase `DETECTOR_VERSION` in `embed_detector.py`, so the cache
-does not serve results of the old model under the new one; `train_model.py` reminds you to do this. `ml` is only
-*measured*: `models/ml-v3.joblib` is never overwritten, with or without `--save`.
+committed model by accident. Before saving a new model, increase `DETECTOR_VERSION` in `ml_detector.py` /
+`embed_detector.py`, so the cache does not serve results of the old model under the new one; `--save` refuses to
+replace an existing model file unless `--force` is given. `ml` is saved as the bare Pipeline and keeps the fixed
+threshold 0.5. External videos (`--external-dir`) are added to the *fit* part only, so validation and test videos stay
+the same; both scripts stop if a training video is also a test or calibration video.
 
 YouTube blocks an IP after too many transcript requests in a row. `collect_dataset.py` stops cleanly when that happens.
 Run the same command again later and it continues where it stopped; videos that are already saved or were rejected
@@ -188,7 +193,7 @@ All detectors take the transcript snippets (`{text, start, duration}`) and retur
   45 s, no padding" found nothing in 51 of them) and checked once on the test sets.
 - Deliberately simple: it is the baseline the classifiers have to beat.
 
-**2. TF-IDF + Logistic Regression** (`ml_detector.py`, `ml-v3`)
+**2. TF-IDF + Logistic Regression** (`ml_detector.py`, `ml-v4`)
 - Every transcript snippet is classified as sponsor / not sponsor.
 - A single snippet often has only a few words ("use code"). So each snippet is classified **together with its 2
   neighbours on each side**. The same function builds this text for training and for detection, so both are guaranteed
@@ -198,7 +203,7 @@ All detectors take the transcript snippets (`{text, start, duration}`) and retur
   Without it, the model could look good by almost always answering "no sponsor".
 - English only: TF-IDF knows only the words it has seen in training, so it cannot work on German transcripts.
 
-**3. Multilingual embeddings + Logistic Regression** (`embed_detector.py`, `embed-v3`)
+**3. Multilingual embeddings + Logistic Regression** (`embed_detector.py`, `embed-v4`)
 - Same snippet windows and the same classifier settings as `ml`, but instead of word weights each window is turned
   into a 384-number vector by the multilingual sentence-embedding model
   [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2).
@@ -206,7 +211,7 @@ All detectors take the transcript snippets (`{text, start, duration}`) and retur
   50+ languages ("this video is sponsored by" ≈ "dieses Video wird gesponsert von"). The idea (cross-lingual transfer)
   is that the classifier therefore also recognises German sponsor reads without a single German training example.
   Whether that works is what v3 measures on German videos.
-- Only the small classifier and its thresholds are saved (`models/embed-v3.joblib`, a few KB); the embedding model
+- Only the small classifier and its thresholds are saved (`models/embed-v4.joblib`, a few KB); the embedding model
   itself is not trained.
 
 **From snippets to segments** (`ml` and `embed`, shared code): a snippet counts as sponsor when its probability reaches
@@ -218,11 +223,11 @@ a sponsor read. Segments shorter than 10 s are dropped.
 videos and picks the threshold (0.05, 0.10, …, 0.95) with the best F1 on the validation videos. The test videos are
 never used for this choice, otherwise the test numbers would be too optimistic.
 - `embed`: the chosen threshold (currently 0.90) is saved together with the classifier.
-- `ml`: the calibrated threshold is only measured. The endpoint keeps using `ml-v3` with 0.5; changing that would need
-  a new version `ml-v4`, because the cache still holds `ml-v3` results.
-- That threshold is calibrated on **English** validation videos. German gets its own `embed` threshold, **0.75**,
-  chosen with the same rule on the 10 German calibration videos in `data/eval/de_calib/` for exactly the final
-  classifier (`train_model.py --save` does this step too). It is stored in the same model file (`embed-v3`) as
+- `ml`: the calibrated threshold is only measured. The endpoint keeps using 0.5 (also in `ml-v4`).
+- That threshold is calibrated on **English** validation videos. German gets its own `embed` threshold, **0.85**
+  (`embed-v4`; `embed-v3` had 0.75 from 10 videos), chosen with the same rule on the 25 German calibration videos in
+  `data/eval/de_calib/` for exactly the final classifier (`train_model.py --save` does this step too). It is stored in
+  the same model file (`embed-v4`) as
   `thresholds_by_language`; the classifier itself is unchanged. The detector picks the
   threshold by the transcript language. See [Evaluation (v3)](#evaluation-v3) for why.
 
@@ -350,6 +355,32 @@ Every value is defined here; "–" would mean undefined (e.g. no detection at al
 - **German (`de`)**: the shipped models (trained on English only, so no German video was ever used for training);
   `embed` uses the German threshold 0.75 from `de_calib`. **Only 4 test videos**, because YouTube blocked the IP during
   collection. One video more or less changes these numbers a lot.
+
+**v3 vs. v4** (v4 = the same code with **306 more English training videos** from the external dataset; `ml-v4` and
+`embed-v4` ship). Pooled segment-level P / R / F1 and IoU hits. English: same 16 test videos, retrained in memory on
+62 own videos (v3) or 62 own + 306 external (v4). German: the shipped models; `de_ext` = 60 German test videos from the
+external dataset (none of them in training or `de_calib`, checked by `check_splits.py`).
+
+| Set | Method | Videos | P | R | F1 (pooled) | F1 (mean/video) | Hits (IoU ≥ 0.5) |
+|---|---|---|---|---|---|---|---|
+| en (test split) | keyword-v4 | 16 | 0.45 | 0.43 | 0.44 | 0.38 | 8/16 |
+| en (test split) | ml-v3 | 16 | 0.78 | 0.37 | 0.51 | 0.52 | 4/16 |
+| en (test split) | **ml-v4** | 16 | 0.65 | 0.65 | **0.65** | 0.64 | 9/16 |
+| en (test split) | embed-v3 | 16 | 0.43 | 0.45 | 0.44 | 0.50 | 8/16 |
+| en (test split) | embed-v4 | 16 | 0.53 | 0.57 | 0.55 | 0.58 | 12/16 |
+| de_ext | **keyword-v4** | 60 | 0.42 | 0.24 | **0.31** | 0.27 | 11/64 |
+| de_ext | ml-v3 | 60 | 0.49 | 0.06 | 0.11 | 0.07 | 3/64 |
+| de_ext | ml-v4 | 60 | 0.49 | 0.08 | 0.14 | 0.12 | 5/64 |
+| de_ext | embed-v3 | 60 | 0.17 | 0.21 | 0.19 | 0.16 | 14/64 |
+| de_ext | embed-v4 | 60 | 0.29 | 0.24 | 0.27 | 0.26 | 22/64 |
+| de (reference) | keyword-v4 | 4 | 0.32 | 0.50 | 0.39 | 0.25 | 1/4 |
+| de (reference) | ml-v3 | 4 | 0.46 | 0.31 | 0.37 | 0.29 | 1/4 |
+| de (reference) | ml-v4 | 4 | 0.32 | 0.27 | 0.30 | 0.28 | 1/4 |
+| de (reference) | embed-v3 | 4 | 0.12 | 0.74 | 0.20 | 0.51 | 2/4 |
+| de (reference) | embed-v4 | 4 | 0.13 | 0.66 | 0.21 | 0.34 | 2/4 |
+
+Best by pooled F1: English `ml-v4` (0.65; `embed-v4` finds more ads by IoU, 12/16); German (`de_ext`) still
+`keyword-v4` (0.31) ahead of `embed-v4` (0.27), which hits twice as many ads (22 vs. 11 of 64).
 <!-- EVAL-RESULTS:END -->
 
 **Evaluation data so far.** YouTube blocked the IP after 14 German evaluation videos: 10 are in `data/eval/de_calib/`
@@ -398,7 +429,7 @@ videos yet**; the English rows above use the held-out test split of the training
 Future work (after v3, not started):
 - Collect the missing evaluation videos (English, more German) in small batches spread over time, to stay below
   YouTube's limit.
-- Use the calibrated threshold for `ml` too (as `ml-v4`, so the cache does not mix it with `ml-v3`).
+- Use the calibrated threshold for `ml` too (as a new `ml` version, so the cache does not mix it with `ml-v4`).
 - Reduce the sponsor-name overfitting of `ml`, for example with more videos and more different sponsors.
 - Improve recall in the middle of sponsor reads, for example with a wider snippet window.
 
