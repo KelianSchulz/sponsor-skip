@@ -21,10 +21,17 @@ function getCurrentVideoId() {
 }
 
 function showButton(remainingSeconds) {
-  if (skipDurationLabel !== null) {
-    const rounded = Math.max(1, Math.round(remainingSeconds));
-    skipDurationLabel.textContent = rounded + "s";
+  if (skipButton === null) {
+    return;
   }
+  if (skipDurationLabel !== null) {
+    const nextLabel = Math.max(1, Math.round(remainingSeconds)) + "s";
+    if (skipDurationLabel.textContent !== nextLabel) {
+      skipDurationLabel.textContent = nextLabel;
+    }
+  }
+  skipButton.removeAttribute("aria-hidden");
+  skipButton.removeAttribute("tabindex");
   skipButton.classList.remove(HIDDEN_CLASS);
 }
 
@@ -32,6 +39,12 @@ function hideButton() {
   if (skipButton === null) {
     return;
   }
+  // Drop focus before hiding so keyboard focus never lingers on an invisible control.
+  if (document.activeElement === skipButton) {
+    skipButton.blur();
+  }
+  skipButton.setAttribute("aria-hidden", "true");
+  skipButton.tabIndex = -1;
   skipButton.classList.add(HIDDEN_CLASS);
 }
 
@@ -52,10 +65,18 @@ function createArrowIcon() {
   return svg;
 }
 
+function stopPlayerPropagation(event) {
+  // Prevent YouTube's player from treating button interactions as play/pause, seek, or fullscreen.
+  event.stopPropagation();
+}
+
 function createSkipButton(player, video) {
   const button = document.createElement("button");
   button.type = "button";
   button.className = "sponsor-skip-button " + HIDDEN_CLASS;
+  button.setAttribute("aria-label", "Skip sponsor");
+  button.setAttribute("aria-hidden", "true");
+  button.tabIndex = -1;
 
   const textSpan = document.createElement("span");
   textSpan.className = "sponsor-skip-label";
@@ -63,19 +84,36 @@ function createSkipButton(player, video) {
 
   const durationSpan = document.createElement("span");
   durationSpan.className = "sponsor-skip-duration";
+  // Hidden from screen readers so the ticking countdown does not interrupt the button label.
+  durationSpan.setAttribute("aria-hidden", "true");
   skipDurationLabel = durationSpan;
 
   button.appendChild(textSpan);
   button.appendChild(durationSpan);
   button.appendChild(createArrowIcon());
 
+  button.addEventListener("pointerdown", stopPlayerPropagation);
+  button.addEventListener("mousedown", stopPlayerPropagation);
+  button.addEventListener("dblclick", stopPlayerPropagation);
+  button.addEventListener("keydown", function (event) {
+    if (event.key === "Enter" || event.key === " ") {
+      // Prevent Space/Enter from also triggering YouTube's global play/pause shortcut.
+      event.stopPropagation();
+    }
+  });
+  button.addEventListener("keyup", function (event) {
+    if (event.key === " ") {
+      event.stopPropagation();
+    }
+  });
+
   button.addEventListener("click", function (event) {
-    // Prevent clicking the button from toggling YouTube play/pause.
     event.stopPropagation();
     if (activeSegment === null) {
       return;
     }
     video.currentTime = activeSegment.end;
+    activeSegment = null;
     hideButton();
   });
 
@@ -153,6 +191,10 @@ function setUp() {
   }
 
   if (videoWithListener === video) {
+    // Re-attach if YouTube rebuilt #movie_player children while keeping the same <video>.
+    if (skipButton !== null && !skipButton.isConnected) {
+      player.appendChild(skipButton);
+    }
     return;
   }
 
