@@ -59,3 +59,50 @@ def test_base_language_rejects_translated_tracks():
     assert convert_external.base_language("en-US") == "en"
     assert convert_external.base_language("de") == "de"
     assert convert_external.base_language("en-ehkg1hFWq8A") is None
+
+
+def test_excluded_ids_cover_external_folders_except_the_ignored_one(tmp_path):
+    write_video(tmp_path / "external" / "videos_en", "englishexternal")
+    write_video(tmp_path / "external" / "videos_de", "germanpool")
+
+    excluded = convert_external.excluded_video_ids(tmp_path)
+    excluded_without_pool = convert_external.excluded_video_ids(
+        tmp_path, ignored_folder=tmp_path / "external" / "videos_de"
+    )
+
+    assert "englishexternal" in excluded
+    assert "germanpool" in excluded
+    assert "englishexternal" in excluded_without_pool
+    assert "germanpool" not in excluded_without_pool
+
+
+def test_is_candidate_needs_original_language_and_no_exclusion():
+    original_languages = {"german": "de", "englishvideo": "en", "excluded": "de"}
+
+    assert convert_external.is_candidate("german", "de-DE", "de", original_languages, set())
+    # German captions of an English video are a translation.
+    assert not convert_external.is_candidate("englishvideo", "de", "de", original_languages, set())
+    # Auto-translated track.
+    assert not convert_external.is_candidate("german", "de-xyz123abc", "de", original_languages, set())
+    assert not convert_external.is_candidate("excluded", "de", "de", original_languages, {"excluded"})
+    # Unknown in the metadata: not trusted.
+    assert not convert_external.is_candidate("unknown", "de", "de", original_languages, set())
+
+
+def test_guess_language_from_title():
+    assert convert_external.guess_language_from_title("Der einfachste Homeserver") == "de"
+    assert convert_external.guess_language_from_title("Wie endet das Universum?") == "de"
+    assert convert_external.guess_language_from_title("Größter COD-Leak") == "de"
+    assert convert_external.guess_language_from_title("How to fix the BEST bike") == "en"
+    # No hint or a tie: unknown, so the video is not used.
+    assert convert_external.guess_language_from_title("MEME HUNTERS") is None
+    assert convert_external.guess_language_from_title("die the") is None
+    assert convert_external.guess_language_from_title(None) is None
+
+
+def test_read_id_list_ignores_empty_lines_and_missing_file(tmp_path):
+    ids_file = tmp_path / "ids.txt"
+    ids_file.write_text("a\n\n b \n")
+
+    assert convert_external.read_id_list(ids_file) == {"a", "b"}
+    assert convert_external.read_id_list(tmp_path / "missing.txt") == set()
