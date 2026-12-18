@@ -2,21 +2,91 @@
 .sponsor-skip-button {
   position: absolute;
   right: 16px;
-  bottom: 70px; /* sits above YouTube's control bar */
+  bottom: 72px; /* sits above YouTube's control bar when controls are visible */
   z-index: 100; /* above the video and YouTube's overlays */
-  padding: 8px 16px;
-  border: none;
-  border-radius: 4px;
-  background: rgba(0, 0, 0, 0.75);
+
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 16px;
+
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 9999px;
+  background: rgba(15, 15, 15, 0.8);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.45);
+
   color: #ffffff;
+  font-family: "YouTube Sans", "Roboto", Arial, sans-serif;
   font-size: 14px;
+  font-weight: 500;
+  line-height: 1;
+  letter-spacing: 0.01em;
   cursor: pointer;
+  user-select: none;
+
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: translateY(0);
+  transition:
+    opacity 0.2s ease,
+    transform 0.2s ease,
+    visibility 0.2s ease,
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    bottom 0.2s ease;
 }
 
 .sponsor-skip-button:hover {
-  background: rgba(0, 0, 0, 0.9);
+  background: rgba(35, 35, 35, 0.92);
+  border-color: rgba(255, 255, 255, 0.38);
 }
 
+.sponsor-skip-button:active {
+  transform: scale(0.97);
+}
+
+.sponsor-skip-button:focus-visible {
+  outline: 2px solid #ffffff;
+  outline-offset: 2px;
+}
+
+.sponsor-skip-duration {
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.sponsor-skip-icon {
+  flex-shrink: 0;
+  display: block;
+}
+
+/* Smooth fade-out without display:none so opacity/transform can animate. */
 .sponsor-skip-hidden {
-  display: none;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transform: translateY(4px);
+}
+
+/* When YouTube hides the control bar, drop closer to the bottom edge. */
+#movie_player.ytp-autohide .sponsor-skip-button {
+  bottom: 24px;
+}
+
+/* Fullscreen and large/theater player modes have a taller control bar. */
+#movie_player.ytp-fullscreen .sponsor-skip-button,
+#movie_player.ytp-big-mode .sponsor-skip-button {
+  right: 24px;
+  bottom: 88px;
+  padding: 11px 18px;
+  font-size: 15px;
+}
+
+#movie_player.ytp-fullscreen.ytp-autohide .sponsor-skip-button,
+#movie_player.ytp-big-mode.ytp-autohide .sponsor-skip-button {
+  bottom: 28px;
 }

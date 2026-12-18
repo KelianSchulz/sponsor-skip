@@ -5,6 +5,7 @@ const HIDDEN_CLASS = "sponsor-skip-hidden";
 // Remembered so we never attach the same listener twice.
 let videoWithListener = null;
 let skipButton = null;
+let skipDurationLabel = null;
 
 // Which video the segments below belong to, and the segments themselves
 // as a list of {start, end} in seconds.
@@ -19,7 +20,11 @@ function getCurrentVideoId() {
   return params.get("v");
 }
 
-function showButton() {
+function showButton(remainingSeconds) {
+  if (skipDurationLabel !== null) {
+    const rounded = Math.max(1, Math.round(remainingSeconds));
+    skipDurationLabel.textContent = rounded + "s";
+  }
   skipButton.classList.remove(HIDDEN_CLASS);
 }
 
@@ -30,12 +35,43 @@ function hideButton() {
   skipButton.classList.add(HIDDEN_CLASS);
 }
 
+function createArrowIcon() {
+  const svgNs = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(svgNs, "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("width", "18");
+  svg.setAttribute("height", "18");
+  svg.setAttribute("aria-hidden", "true");
+  svg.classList.add("sponsor-skip-icon");
+
+  const path = document.createElementNS(svgNs, "path");
+  path.setAttribute("fill", "currentColor");
+  // Simple skip-forward arrow + bar (no YouTube logo).
+  path.setAttribute("d", "M6 18l8.5-6L6 6v12zm10-12v12h2V6h-2z");
+  svg.appendChild(path);
+  return svg;
+}
+
 function createSkipButton(player, video) {
   const button = document.createElement("button");
-  button.textContent = "Skip sponsor";
+  button.type = "button";
   button.className = "sponsor-skip-button " + HIDDEN_CLASS;
 
-  button.addEventListener("click", function () {
+  const textSpan = document.createElement("span");
+  textSpan.className = "sponsor-skip-label";
+  textSpan.textContent = "Skip sponsor";
+
+  const durationSpan = document.createElement("span");
+  durationSpan.className = "sponsor-skip-duration";
+  skipDurationLabel = durationSpan;
+
+  button.appendChild(textSpan);
+  button.appendChild(durationSpan);
+  button.appendChild(createArrowIcon());
+
+  button.addEventListener("click", function (event) {
+    // Prevent clicking the button from toggling YouTube play/pause.
+    event.stopPropagation();
     if (activeSegment === null) {
       return;
     }
@@ -43,7 +79,7 @@ function createSkipButton(player, video) {
     hideButton();
   });
 
-  // Inside the player (not <body>) so the button is still visible in fullscreen.
+  // Inside #movie_player (not <body>) so it stays positioned in normal, theater, and fullscreen.
   player.appendChild(button);
   return button;
 }
@@ -70,7 +106,7 @@ function onTimeUpdate(event) {
 
   activeSegment = findSegmentAt(video.currentTime);
   if (activeSegment !== null) {
-    showButton();
+    showButton(activeSegment.end - video.currentTime);
   } else {
     hideButton();
   }
