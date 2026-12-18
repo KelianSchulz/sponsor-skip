@@ -7,7 +7,7 @@ Usage (from the backend/ folder):
     python evaluate.py --english-test-split     # plus the 16 held-out English videos of data/videos
     python evaluate.py --eval-folders de de_ext # other test folders (language = part before "_")
     python evaluate.py --english-test-split --external-dir data/external/videos_en   # retrain with external videos too
-    python evaluate.py --ml-model models/ml-v3.joblib --embed-model models/embed-v3.joblib   # older versions
+    python evaluate.py --ml-model path/to/ml-old.joblib --embed-model path/to/embed-old.joblib   # older versions
 
 Reads {eval-dir}/{folder}/*.json (collected with collect_dataset.py --output-dir
 data/eval/{language}). The detectors run on the saved snippets, so no YouTube
