@@ -8,7 +8,10 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
+  box-sizing: border-box;
+  margin: 0;
   padding: 10px 16px;
+  white-space: nowrap;
 
   border: 1px solid rgba(255, 255, 255, 0.22);
   border-radius: 9999px;
@@ -54,7 +57,7 @@
 }
 
 .sponsor-skip-duration {
-  color: rgba(255, 255, 255, 0.72);
+  color: rgba(255, 255, 255, 0.78);
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
@@ -89,4 +92,10 @@
 #movie_player.ytp-fullscreen.ytp-autohide .sponsor-skip-button,
 #movie_player.ytp-big-mode.ytp-autohide .sponsor-skip-button {
   bottom: 28px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sponsor-skip-button {
+    transition: none;
+  }
 }
