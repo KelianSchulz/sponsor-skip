@@ -197,3 +197,102 @@ def test_transcript_language_is_passed_to_embed(client, monkeypatch):
     client.get("/segments/abc?method=embed")
 
     assert languages_seen == ["de"]
+
+
+def transcript_in_language(language):
+    return {"language": language, "snippets": SPONSOR_TRANSCRIPT["snippets"]}
+
+
+def test_auto_uses_ml_for_english(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: transcript_in_language("en"))
+    use_fake_ml_detector(monkeypatch)
+
+    response = client.get("/segments/abc?method=auto")
+
+    assert response.status_code == 200
+    # The response names the concrete detector, never "auto".
+    assert response.json() == {
+        "video_id": "abc",
+        "method": ml_detector.METHOD_NAME,
+        "segments": [{"start": 100.0, "end": 130.0}],
+    }
+    assert cache.get_cached_segments("abc", ml_detector.METHOD_NAME) == [{"start": 100.0, "end": 130.0}]
+
+
+def test_auto_uses_keyword_for_german(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: transcript_in_language("de"))
+    use_fake_ml_detector(monkeypatch)
+
+    response = client.get("/segments/abc?method=auto")
+
+    assert response.status_code == 200
+    assert response.json()["method"] == keyword_detector.METHOD_NAME
+    assert response.json()["segments"] == [{"start": 55.0, "end": 104.0}]
+
+
+def test_auto_uses_keyword_for_unknown_language(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: transcript_in_language("fr"))
+    use_fake_ml_detector(monkeypatch)
+
+    response = client.get("/segments/abc?method=auto")
+
+    assert response.status_code == 200
+    assert response.json()["method"] == keyword_detector.METHOD_NAME
+
+
+def test_auto_falls_back_to_keyword_when_model_missing(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: transcript_in_language("en"))
+    monkeypatch.setattr(ml_detector, "model_is_available", lambda: False)
+
+    response = client.get("/segments/abc?method=auto")
+
+    assert response.status_code == 200
+    assert response.json()["method"] == keyword_detector.METHOD_NAME
+    assert response.json()["segments"] == [{"start": 55.0, "end": 104.0}]
+
+
+def test_auto_fetches_transcript_once_and_then_uses_cache(client, monkeypatch):
+    fetch_calls = []
+
+    def fake_fetch_transcript(video_id):
+        fetch_calls.append(video_id)
+        return transcript_in_language("en")
+
+    monkeypatch.setattr(transcript, "fetch_transcript", fake_fetch_transcript)
+    use_fake_ml_detector(monkeypatch)
+
+    first_response = client.get("/segments/abc?method=auto")
+    second_response = client.get("/segments/abc?method=auto")
+
+    assert first_response.json() == second_response.json()
+    # One fetch for both language and detection; the second request needs none.
+    assert fetch_calls == ["abc"]
+
+
+def test_auto_reuses_result_cached_by_explicit_method(client, monkeypatch):
+    fetch_calls = []
+
+    def fake_fetch_transcript(video_id):
+        fetch_calls.append(video_id)
+        return transcript_in_language("en")
+
+    monkeypatch.setattr(transcript, "fetch_transcript", fake_fetch_transcript)
+    use_fake_ml_detector(monkeypatch)
+
+    client.get("/segments/abc?method=ml")
+    response = client.get("/segments/abc?method=auto")
+
+    assert response.json()["method"] == ml_detector.METHOD_NAME
+    assert fetch_calls == ["abc"]
+
+
+def test_auto_without_transcript_returns_404(client, monkeypatch):
+    def fake_fetch_transcript(video_id):
+        raise transcript.TranscriptUnavailableError("disabled")
+
+    monkeypatch.setattr(transcript, "fetch_transcript", fake_fetch_transcript)
+
+    response = client.get("/segments/abc?method=auto")
+
+    assert response.status_code == 404
+    assert cache.get_cached_language("abc") is None

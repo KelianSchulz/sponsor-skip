@@ -41,3 +41,17 @@ def test_saving_again_overwrites(tmp_path):
     cache.save_segments("abc", "keyword-v1", [{"start": 5.0, "end": 6.0}], db_path)
 
     assert cache.get_cached_segments("abc", "keyword-v1", db_path) == [{"start": 5.0, "end": 6.0}]
+
+
+def test_unknown_video_has_no_cached_language(tmp_path):
+    db_path = tmp_path / "test.sqlite3"
+
+    assert cache.get_cached_language("abc", db_path) is None
+
+
+def test_save_and_read_back_language(tmp_path):
+    db_path = tmp_path / "test.sqlite3"
+
+    cache.save_language("abc", "de", db_path)
+
+    assert cache.get_cached_language("abc", db_path) == "de"

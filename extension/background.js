@@ -3,9 +3,10 @@
 // would be blocked by Chrome (CORS / Private Network Access). The service worker
 // runs in the extension's own context and is allowed to via "host_permissions".
 const BACKEND_URL = "http://localhost:8000";
-// Which detector the backend should use: "ml" or "keyword".
-// Change this one line to switch back to the keyword baseline.
-const DETECTION_METHOD = "ml";
+// Which detector the backend should use: "auto", "ml", "embed" or "keyword".
+// "auto" lets the backend pick the best detector for the transcript language.
+// Change this one line to force one detector.
+const DETECTION_METHOD = "auto";
 
 async function fetchSegments(videoId) {
   // encodeURIComponent makes sure odd characters in the id cannot break the URL.
