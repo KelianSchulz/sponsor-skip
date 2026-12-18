@@ -14,9 +14,19 @@ can never overwrite the committed model by accident.
    on the validation videos. The test videos are never used for this choice.
 3. Train on all train videos, evaluate on the test videos with that threshold.
    Both methods use the SAME videos in every step, so the table is a fair comparison.
-4. embed only, and only with --save: train on ALL videos and save classifier +
-   threshold to models/embed-v{N}.joblib. ml is measured only;
+4. embed only, and only with --save: train on ALL videos, choose an extra
+   threshold per language on its calibration videos (see below) and save
+   classifier + thresholds to models/embed-v{N}.joblib. ml is measured only;
    models/ml-v3.joblib is never written.
+
+Language thresholds: embed is trained on English only. On German text the
+classifier is less sure, so the English threshold (0.90) throws away most
+German sponsor reads. So for every language in CALIBRATION_LANGUAGES a second
+threshold is chosen with the same rule (best snippet-level F1), on the videos
+in data/eval/{language}_calib/. That folder must never be the test set
+data/eval/{language}/: a threshold chosen on the test videos would make the
+test numbers too good. The thresholds are chosen for the FINAL classifier,
+because a threshold only fits the classifier it was chosen for.
 """
 
 import argparse
@@ -34,6 +44,9 @@ import embed_detector
 import ml_detector
 
 VIDEOS_DIR = Path(__file__).parent / "data" / "videos"
+EVAL_DIR = Path(__file__).parent / "data" / "eval"
+# Languages that get their own embed threshold from data/eval/{language}_calib/.
+CALIBRATION_LANGUAGES = ["de"]
 TEST_FRACTION = 0.2
 SPLIT_SEED = 42
 # Taken from the train videos only, so the test videos stay untouched.
@@ -296,7 +309,8 @@ def run_ml(split_texts, split_labels):
 def run_embed(split_texts, split_labels, save_model):
     """Calibrate and evaluate embedding + LR.
 
-    With save_model=True, also train on all videos and save it with its threshold.
+    With save_model=True, also train on all videos, choose the language
+    thresholds and save everything together.
     """
     total_count = len(split_texts["fit"]) + len(split_texts["validation"]) + len(split_texts["test"])
     print()
@@ -330,8 +344,58 @@ def run_embed(split_texts, split_labels, save_model):
     all_labels = train_labels + split_labels["test"]
     final_classifier = train_embed_classifier(all_embeddings, all_labels)
     print()
-    save_embed_model(final_classifier, threshold)
+    thresholds_by_language = choose_language_thresholds(final_classifier, threshold)
+    print()
+    save_embed_model(final_classifier, threshold, thresholds_by_language)
     return result
+
+
+def load_calibration_videos(language):
+    videos = []
+    calibration_dir = EVAL_DIR / (language + "_calib")
+    for json_file in sorted(calibration_dir.glob("*.json")):
+        videos.append(json.loads(json_file.read_text()))
+    return videos
+
+
+def calibration_probabilities_and_labels(classifier, videos):
+    """Run the embed classifier over all snippets of all videos. Returns (probabilities, labels)."""
+    all_probabilities = []
+    all_labels = []
+    for video in videos:
+        # Per video, so the context window never mixes two videos.
+        texts, labels = build_texts_and_labels([video])
+        probability_rows = classifier.predict_proba(embed_detector.embed_texts(texts))
+        all_probabilities.extend(sponsor_column(probability_rows))
+        all_labels.extend(labels)
+    return all_probabilities, all_labels
+
+
+def choose_language_thresholds(classifier, default_threshold):
+    """Return {language: threshold} for every language that has calibration videos."""
+    thresholds_by_language = {}
+    for language in CALIBRATION_LANGUAGES:
+        videos = load_calibration_videos(language)
+        if len(videos) == 0:
+            # Not an error: the model then uses the English threshold for this language.
+            print("No calibration videos in", EVAL_DIR / (language + "_calib"), "- no own threshold for", language)
+            continue
+
+        probabilities, labels = calibration_probabilities_and_labels(classifier, videos)
+        threshold = choose_threshold(labels, probabilities)
+        metrics = snippet_metrics(labels, labels_at_threshold(probabilities, threshold))
+        default_metrics = snippet_metrics(labels, labels_at_threshold(probabilities, default_threshold))
+        print("=== Calibration '{}': {} videos, {} snippets, {} sponsor ===".format(
+            language, len(videos), len(labels), sum(labels)
+        ))
+        print("Default threshold {:.2f}: P {:.2f} R {:.2f} F1 {:.2f}".format(
+            default_threshold, default_metrics["precision"], default_metrics["recall"], default_metrics["f1"]
+        ))
+        print("Best for '{}' {:.2f}: P {:.2f} R {:.2f} F1 {:.2f}".format(
+            language, threshold, metrics["precision"], metrics["recall"], metrics["f1"]
+        ))
+        thresholds_by_language[language] = threshold
+    return thresholds_by_language
 
 
 def nothing_saved_hint():
@@ -339,15 +403,16 @@ def nothing_saved_hint():
     return "Nothing saved. Use --save to write models/" + embed_detector.MODEL_PATH.name
 
 
-def save_embed_model(classifier, threshold):
-    """Save classifier and threshold together: the threshold was chosen for exactly this model."""
+def save_embed_model(classifier, threshold, thresholds_by_language):
+    """Save classifier and thresholds together: they were chosen for exactly this classifier."""
     model_path = embed_detector.MODEL_PATH
     model_path.parent.mkdir(parents=True, exist_ok=True)
     # Checked before saving: afterwards the file exists in any case.
     overwrote_existing_model = model_path.exists()
-    # joblib saves any Python object, here a dict with both parts.
-    joblib.dump({"classifier": classifier, "threshold": threshold}, model_path)
-    print("Saved", model_path, "(threshold {:.2f})".format(threshold))
+    model = {"classifier": classifier, "threshold": threshold, "thresholds_by_language": thresholds_by_language}
+    # joblib saves any Python object, here a dict with all parts.
+    joblib.dump(model, model_path)
+    print("Saved", model_path, "(threshold {:.2f}, by language {})".format(threshold, thresholds_by_language))
     print_version_reminder(embed_detector, overwrote_existing_model)
 
 
