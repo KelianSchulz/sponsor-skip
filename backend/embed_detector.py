@@ -22,7 +22,7 @@ import segment_merging
 
 # Own version, independent of ml_detector. Bump it for every newly trained
 # classifier or a different embedding model; cache key and file name follow.
-DETECTOR_VERSION = 3
+DETECTOR_VERSION = 4
 METHOD_NAME = "embed-v" + str(DETECTOR_VERSION)
 
 # Only the small Logistic Regression and its threshold are saved here (and
