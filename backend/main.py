@@ -19,14 +19,13 @@ DETECTORS = {
 }
 
 # method=auto: which detector to use for which transcript language.
-# Chosen by pooled segment-level F1 from the README evaluation table (evaluate.py, v3):
-# - en, test split (16 videos): keyword-v4 0.44, ml-v3 0.51, embed-v3 0.44 -> ml
-# - de, data/eval/de (4 videos): keyword-v4 0.39, ml-v3 0.37, embed-v3 0.20 -> keyword
-# Recall matters more than precision for this product (the button only offers a
-# skip, the user decides), but F1 is the primary criterion; on recall alone keyword
-# would win for en (0.43 vs 0.37), embed for de (0.74, at precision 0.12).
-# German is only 4 videos, so this is provisional: update it when the larger
-# German evaluation is done. Only this dict has to change.
+# Chosen by pooled segment-level F1 from the README evaluation table (evaluate.py, v4, PR #27):
+# - en, test split (16 videos): keyword-v4 0.44, ml-v4 0.65, embed-v4 0.55 -> ml
+#   (ml also has the best recall, 0.65)
+# - de, data/eval/de_ext (60 videos): keyword-v4 0.31, ml-v4 0.14, embed-v4 0.27 -> keyword
+#   Close call: keyword and embed have the same recall (0.24), but embed hits twice as
+#   many ads with IoU >= 0.5 (22 vs 11 of 64). If hits should count more than F1, switch to embed.
+# Only this dict has to change.
 AUTO_METHOD_BY_LANGUAGE = {
     "en": "ml",
     "de": "keyword",
