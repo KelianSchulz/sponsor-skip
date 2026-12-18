@@ -86,3 +86,24 @@ def test_trained_pipeline_recognises_sponsor_text():
 
     predictions = pipeline.predict(["this video is sponsored by acme use code skip", "the engine is old and slow"])
     assert list(predictions) == [1, 0]
+
+
+def test_embed_classifier_learns_from_vectors():
+    # Hand-made "embeddings": sponsor vectors point one way, the rest the other.
+    embeddings = [[1.0, 0.0], [0.9, 0.1], [0.0, 1.0], [0.1, 0.9]]
+    labels = [1, 1, 0, 0]
+
+    classifier = train_model.train_embed_classifier(embeddings, labels)
+
+    assert list(classifier.predict([[0.95, 0.05], [0.05, 0.95]])) == [1, 0]
+
+
+def test_comparison_table_has_one_row_per_method():
+    metrics = train_model.snippet_metrics([1, 0], [1, 0])
+
+    table = train_model.format_comparison_table({"ml": metrics, "embed": metrics})
+
+    lines = table.splitlines()
+    assert len(lines) == 3
+    assert lines[1].startswith("ml")
+    assert lines[2].startswith("embed")

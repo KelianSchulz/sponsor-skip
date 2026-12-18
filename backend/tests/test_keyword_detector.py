@@ -6,7 +6,7 @@ def make_snippet(text, start, duration=4.0):
 
 
 def test_method_name_contains_version():
-    assert keyword_detector.METHOD_NAME == "keyword-v1"
+    assert keyword_detector.METHOD_NAME == "keyword-v" + str(keyword_detector.DETECTOR_VERSION)
 
 
 def test_two_close_hits_become_one_segment():
@@ -71,3 +71,20 @@ def test_keywords_are_case_insensitive():
 
 def test_empty_transcript():
     assert keyword_detector.detect_segments([]) == []
+
+
+def test_german_sponsor_read_is_detected():
+    snippets = [
+        make_snippet("heute schauen wir uns den motor an", 0.0),
+        make_snippet("dieses video wird unterstützt von acme", 60.0),
+        make_snippet("mit dem code acme bekommt ihr zehn prozent rabatt", 70.0),
+        make_snippet("so, zurück zum motor", 120.0),
+    ]
+
+    assert keyword_detector.detect_segments(snippets) == [{"start": 60.0, "end": 74.0}]
+
+
+def test_new_german_phrases_are_keywords():
+    assert keyword_detector.snippet_contains_keyword("in Kooperation mit Acme")
+    assert keyword_detector.snippet_contains_keyword("unser Werbepartner heute")
+    assert keyword_detector.snippet_contains_keyword("Link in der Videobeschreibung")

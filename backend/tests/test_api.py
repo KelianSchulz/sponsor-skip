@@ -3,15 +3,20 @@ from fastapi.testclient import TestClient
 from youtube_transcript_api import IpBlocked
 
 import cache
+import embed_detector
 import keyword_detector
 import main
 import ml_detector
 import transcript
 
-SPONSOR_TRANSCRIPT = [
-    {"text": "this video is sponsored by Acme", "start": 60.0, "duration": 4.0},
-    {"text": "use code SKIP", "start": 70.0, "duration": 4.0},
-]
+# Same shape as the return value of transcript.fetch_transcript().
+SPONSOR_TRANSCRIPT = {
+    "language": "en",
+    "snippets": [
+        {"text": "this video is sponsored by Acme", "start": 60.0, "duration": 4.0},
+        {"text": "use code SKIP", "start": 70.0, "duration": 4.0},
+    ],
+}
 
 
 # A fixture with autouse=True runs before every test in this file.
@@ -38,7 +43,7 @@ def test_returns_detected_segments(client, monkeypatch):
     assert response.status_code == 200
     assert response.json() == {
         "video_id": "abc",
-        "method": "keyword-v1",
+        "method": keyword_detector.METHOD_NAME,
         "segments": [{"start": 60.0, "end": 74.0}],
     }
 
@@ -68,7 +73,7 @@ def test_no_transcript_returns_404_and_is_not_cached(client, monkeypatch):
     response = client.get("/segments/abc")
 
     assert response.status_code == 404
-    assert cache.get_cached_segments("abc", "keyword-v1") is None
+    assert cache.get_cached_segments("abc", keyword_detector.METHOD_NAME) is None
 
 
 def test_youtube_block_returns_503_and_is_not_cached(client, monkeypatch):
@@ -81,7 +86,7 @@ def test_youtube_block_returns_503_and_is_not_cached(client, monkeypatch):
 
     assert response.status_code == 503
     assert response.json() == {"detail": "YouTube is blocking transcript requests, try again later"}
-    assert cache.get_cached_segments("abc", "keyword-v1") is None
+    assert cache.get_cached_segments("abc", keyword_detector.METHOD_NAME) is None
 
 
 def test_ip_block_from_library_returns_503(client, monkeypatch):
@@ -153,3 +158,25 @@ def test_missing_model_returns_503_without_fetching_transcript(client, monkeypat
 
     assert response.status_code == 503
     assert fetch_calls == []
+
+
+def test_method_embed_uses_embed_detector(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: SPONSOR_TRANSCRIPT)
+    monkeypatch.setattr(embed_detector, "model_is_available", lambda: True)
+    monkeypatch.setattr(embed_detector, "detect_segments", lambda snippets: [{"start": 61.0, "end": 75.0}])
+
+    response = client.get("/segments/abc?method=embed")
+
+    assert response.status_code == 200
+    assert response.json()["method"] == embed_detector.METHOD_NAME
+    assert response.json()["segments"] == [{"start": 61.0, "end": 75.0}]
+    assert cache.get_cached_segments("abc", embed_detector.METHOD_NAME) == [{"start": 61.0, "end": 75.0}]
+
+
+def test_missing_embed_model_returns_503(client, monkeypatch):
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: SPONSOR_TRANSCRIPT)
+    monkeypatch.setattr(embed_detector, "model_is_available", lambda: False)
+
+    response = client.get("/segments/abc?method=embed")
+
+    assert response.status_code == 503

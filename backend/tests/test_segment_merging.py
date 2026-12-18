@@ -39,3 +39,28 @@ def test_cluster_to_segment_uses_first_start_and_last_end():
     cluster = [make_snippet(10.0), make_snippet(15.0, duration=3.0)]
 
     assert segment_merging.cluster_to_segment(cluster) == {"start": 10.0, "end": 18.0}
+
+
+def test_segments_from_probabilities_keeps_long_blocks_only():
+    snippets = []
+    for start in [0.0, 4.0, 8.0, 50.0]:
+        snippets.append({"text": "x", "start": start, "duration": 4.0})
+    # Rows like predict_proba: [no sponsor, sponsor].
+    probabilities = [[0.1, 0.9], [0.2, 0.8], [0.4, 0.6], [0.1, 0.9]]
+
+    segments = segment_merging.segments_from_probabilities(
+        snippets, probabilities, threshold=0.5, max_gap_seconds=10, min_segment_seconds=10
+    )
+
+    # 0–12 s is one block; the single hit at 50 s (4 s long) is too short.
+    assert segments == [{"start": 0.0, "end": 12.0}]
+
+
+def test_segments_from_probabilities_respects_threshold():
+    snippets = [{"text": "x", "start": 0.0, "duration": 20.0}]
+
+    segments = segment_merging.segments_from_probabilities(
+        snippets, [[0.6, 0.4]], threshold=0.5, max_gap_seconds=10, min_segment_seconds=10
+    )
+
+    assert segments == []
