@@ -7,7 +7,7 @@ import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 2
+DETECTOR_VERSION = 3
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
 
 # All lowercase, because we compare against the lowercased snippet text.
@@ -23,7 +23,9 @@ SPONSOR_KEYWORDS = [
     "% off",
     "free trial",
     # German
-    "gesponsert",
+    # "sponsert" also matches "gesponsert"; "sponsern" catches "danke fürs Sponsern".
+    "sponsert",
+    "sponsern",
     "unser sponsor",
     "sponsor dieses videos",
     "unterstützt von",
@@ -33,10 +35,14 @@ SPONSOR_KEYWORDS = [
     "rabattcode",
     "gutscheincode",
     "mit dem code",
+    "mit meinem code",
     # Auto-generated captions write "%" as a word.
     "prozent rabatt",
     "werbung",
     "link in der beschreibung",
+    # Spoken variants: words between "Link" and "Beschreibung" break the phrase above.
+    "link ist in der beschreibung",
+    "link findet ihr in der beschreibung",
     "link in der videobeschreibung",
     "link unten in der beschreibung",
 ]

@@ -88,3 +88,11 @@ def test_new_german_phrases_are_keywords():
     assert keyword_detector.snippet_contains_keyword("in Kooperation mit Acme")
     assert keyword_detector.snippet_contains_keyword("unser Werbepartner heute")
     assert keyword_detector.snippet_contains_keyword("Link in der Videobeschreibung")
+
+
+def test_spoken_german_sponsor_phrases_are_keywords():
+    # Wording from a real German sponsor read that the list missed before (keyword-v2).
+    assert keyword_detector.snippet_contains_keyword("mit meinem Code Kaisersleep")
+    assert keyword_detector.snippet_contains_keyword("Link ist in der Beschreibung")
+    assert keyword_detector.snippet_contains_keyword("Dankeschön an Emma fürs Sponsern")
+    assert keyword_detector.snippet_contains_keyword("dieses Video wird gesponsert von")
