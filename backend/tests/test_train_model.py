@@ -1,6 +1,7 @@
 import json
 
 import embed_detector
+import ml_detector
 import train_model
 
 
@@ -278,3 +279,186 @@ def test_main_stops_before_training_when_save_is_refused(tmp_path, monkeypatch):
     train_model.main()
 
     assert model_path.read_text() == "old model"
+
+
+# --- external videos, overlap check, embedding cache, saving ml ---
+
+
+def test_check_split_overlaps_is_empty_for_disjoint_sets(tmp_path):
+    (tmp_path / "de").mkdir()
+    (tmp_path / "de" / "video_ids.txt").write_text("g1\n")
+    (tmp_path / "de_calib").mkdir()
+    (tmp_path / "de_calib" / "c1.json").write_text("{}")
+
+    assert train_model.check_split_overlaps({"a", "b"}, {"t"}, tmp_path) == []
+
+
+def test_check_split_overlaps_finds_training_in_test_split(tmp_path):
+    problems = train_model.check_split_overlaps({"a", "t"}, {"t"}, tmp_path)
+
+    assert problems == ["training and English test split share ['t']"]
+
+
+def test_check_split_overlaps_finds_training_in_eval_folder(tmp_path):
+    (tmp_path / "de_ext").mkdir()
+    (tmp_path / "de_ext" / "g1.json").write_text("{}")
+
+    problems = train_model.check_split_overlaps({"g1"}, set(), tmp_path)
+
+    assert problems == ["training and data/eval/de_ext share ['g1']"]
+
+
+def test_check_split_overlaps_finds_calibration_video_in_test_folder(tmp_path):
+    (tmp_path / "de_calib").mkdir()
+    (tmp_path / "de_calib" / "video_ids.txt").write_text("g1\ng2\n")
+    (tmp_path / "de_ext").mkdir()
+    (tmp_path / "de_ext" / "g2.json").write_text("{}")
+
+    problems = train_model.check_split_overlaps(set(), set(), tmp_path)
+
+    assert problems == ["data/eval/de_calib and data/eval/de_ext share ['g2']"]
+
+
+def test_remove_duplicate_videos_drops_videos_we_already_have(capsys):
+    kept = train_model.remove_duplicate_videos(
+        [make_fake_video("a"), make_fake_video("x")], [make_fake_video("a"), make_fake_video("b")]
+    )
+
+    assert train_model.video_ids_of(kept) == {"x"}
+
+
+def test_embed_videos_keeps_order_and_reuses_the_cache(tmp_path, monkeypatch):
+    embed_calls = []
+
+    def counting_embed_texts(texts):
+        embed_calls.append(len(texts))
+        return fake_embed_texts(texts)
+
+    monkeypatch.setattr(embed_detector, "embed_texts", counting_embed_texts)
+    videos = [make_fake_video("a"), make_fake_video("b")]
+    texts, labels = train_model.build_texts_and_labels(videos)
+
+    first = train_model.embed_videos(videos, tmp_path)
+    second = train_model.embed_videos(videos, tmp_path)
+
+    # One row per text, in the same order as build_texts_and_labels.
+    assert first.tolist() == fake_embed_texts(texts)
+    assert second.tolist() == first.tolist()
+    # Each video was embedded once; the second call came from the cache.
+    assert embed_calls == [9, 9]
+
+
+def test_run_ml_with_save_trains_on_all_videos(monkeypatch, capsys):
+    saved_counts = []
+
+    def fake_save_ml_model(pipeline, snippet_count):
+        saved_counts.append(snippet_count)
+
+    monkeypatch.setattr(train_model, "save_ml_model", fake_save_ml_model)
+    split_texts, split_labels = train_model.build_split_texts_and_labels(
+        [make_fake_video("a"), make_fake_video("b")], [make_fake_video("c")], [make_fake_video("d")]
+    )
+
+    train_model.run_ml(split_texts, split_labels, save_model=True)
+
+    # 4 videos with 9 snippets each: fit + validation + test.
+    assert saved_counts == [36]
+
+
+def test_run_ml_without_save_saves_nothing(monkeypatch, capsys):
+    def fail_on_save(pipeline, snippet_count):
+        raise AssertionError("must not save without --save")
+
+    monkeypatch.setattr(train_model, "save_ml_model", fail_on_save)
+    split_texts, split_labels = train_model.build_split_texts_and_labels(
+        [make_fake_video("a"), make_fake_video("b")], [make_fake_video("c")], [make_fake_video("d")]
+    )
+
+    train_model.run_ml(split_texts, split_labels)
+
+
+def test_saved_ml_model_is_a_bare_pipeline(tmp_path, monkeypatch, capsys):
+    model_path = tmp_path / "ml-v9.joblib"
+    monkeypatch.setattr(ml_detector, "MODEL_PATH", model_path)
+    texts, labels = train_model.build_texts_and_labels([make_fake_video("a"), make_fake_video("b")])
+
+    train_model.save_ml_model(train_model.train_pipeline(texts, labels), len(texts))
+
+    # Same format as ml-v3, so ml_detector.load_model() and predict_proba keep working.
+    saved = train_model.joblib.load(model_path)
+    assert len(saved.predict_proba(["use code skip"])[0]) == 2
+
+
+def test_main_refuses_to_overwrite_an_ml_model(tmp_path, monkeypatch, capsys):
+    model_path = tmp_path / "ml-v9.joblib"
+    model_path.write_text("old model")
+    monkeypatch.setattr(ml_detector, "MODEL_PATH", model_path)
+    monkeypatch.setattr("sys.argv", ["train_model.py", "--method", "ml", "--save"])
+
+    def fail_on_load(*arguments, **keyword_arguments):
+        raise AssertionError("no videos must be loaded when saving is refused")
+
+    monkeypatch.setattr(train_model, "load_videos", fail_on_load)
+
+    train_model.main()
+
+    assert model_path.read_text() == "old model"
+
+
+def write_videos(folder, video_ids):
+    folder.mkdir(parents=True)
+    for video_id in video_ids:
+        (folder / (video_id + ".json")).write_text(json.dumps(make_fake_video(video_id)))
+
+
+def own_video_ids(count):
+    video_ids = []
+    for number in range(count):
+        video_ids.append("own" + str(number))
+    return video_ids
+
+
+def test_main_adds_external_videos_to_fit_part_only(tmp_path, monkeypatch, capsys):
+    write_videos(tmp_path / "videos", own_video_ids(10))
+    write_videos(tmp_path / "external", ["ext1", "ext2"])
+    part_sizes = {}
+
+    def recording_run_ml(split_texts, split_labels, save_model):
+        for part_name in ["fit", "validation", "test"]:
+            part_sizes[part_name] = len(split_labels[part_name])
+        return {"threshold": 0.5, "metrics": train_model.snippet_metrics([], []), "f1_at_default": 0.0}
+
+    monkeypatch.setattr(train_model, "run_ml", recording_run_ml)
+    monkeypatch.setattr("sys.argv", [
+        "train_model.py", "--method", "ml",
+        "--videos-dir", str(tmp_path / "videos"),
+        "--external-dir", str(tmp_path / "external"),
+        "--eval-dir", str(tmp_path / "eval"),
+    ])
+
+    train_model.main()
+
+    # 10 own videos: 2 test, 8 train -> 6 fit + 2 validation, 9 snippets each.
+    # The 2 external videos are added to fit only.
+    assert part_sizes == {"fit": (6 + 2) * 9, "validation": 2 * 9, "test": 2 * 9}
+
+
+def test_main_stops_when_an_external_video_is_an_eval_video(tmp_path, monkeypatch, capsys):
+    write_videos(tmp_path / "videos", own_video_ids(10))
+    write_videos(tmp_path / "external", ["g1"])
+    write_videos(tmp_path / "eval" / "de_ext", ["g1"])
+
+    def fail_on_training(*arguments):
+        raise AssertionError("must stop before training")
+
+    monkeypatch.setattr(train_model, "run_ml", fail_on_training)
+    monkeypatch.setattr("sys.argv", [
+        "train_model.py", "--method", "ml",
+        "--videos-dir", str(tmp_path / "videos"),
+        "--external-dir", str(tmp_path / "external"),
+        "--eval-dir", str(tmp_path / "eval"),
+    ])
+
+    train_model.main()
+
+    assert "data/eval/de_ext share ['g1']" in capsys.readouterr().out
