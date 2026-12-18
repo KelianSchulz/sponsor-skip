@@ -8,39 +8,43 @@ from the video transcript by a Python backend.
 This is a learning and portfolio project. I am learning agentic programming
 and code review. I want to understand every line that gets merged.
 
+**Status: Completed.** No new features or models are planned.
+
 ## Stack
 - `extension/` – Chrome extension, Manifest V3, plain JavaScript (no framework, no build step)
 - `backend/` – Python 3, FastAPI, SQLite as cache
 - Transcripts: `youtube-transcript-api`
-- Sponsor labels for training: public SponsorBlock API (sponsor.ajay.app)
+- Sponsor labels for training/evaluation: public SponsorBlock API (sponsor.ajay.app)
+- External captions: ScriptSmith/sponsorblock-youtube-metadata-2024 (parquet via `pyarrow`)
 - Optional for dataset collection: YouTube Data API v3 (language pre-check),
   key in `backend/.env` (see `backend/.env.example`)
-- ML (from v2b step 2): scikit-learn
-- Tests: pytest (backend)
+- ML: scikit-learn (`ml`), `sentence-transformers` / PyTorch (`embed`)
+- Charts & tests: matplotlib, pytest (backend)
 
-## Roadmap (one version at a time, never start the next before the current one works)
-- v1: Extension only. Hard-coded segment for ONE test video. Skip button appears
+## Roadmap (completed)
+- v1 (done): Extension only. Hard-coded segment for ONE test video. Skip button appears
   during the segment, click jumps to segment end.
 - v2a (done): Backend endpoint `GET /segments/{video_id}`. Fetch transcript, detect sponsor
-  segments with a simple keyword baseline, cache result in SQLite (method `keyword-v1`).
+  segments with a keyword baseline, cache result in SQLite (`keyword-v1`..`keyword-v4`).
   Extension calls the backend instead of the hard-coded segment.
-- v2b: Trained classifier instead of an LLM.
-  1. Dataset script: collect transcripts of 100–200 English videos with sponsor segments,
-     labelled with the sponsor times from the public SponsorBlock API.
+- v2b (done): Trained classifier instead of an LLM.
+  1. Dataset script: collect transcripts of English videos with sponsor segments,
+     labelled with sponsor times from the public SponsorBlock API.
   2. Training script: classify every transcript snippet as sponsor / not sponsor with
      TF-IDF + Logistic Regression (scikit-learn). Train/test split on video level.
-  3. `ml_detector.py`: uses the saved model and merges neighbouring sponsor snippets into
-     segments. Endpoint parameter `?method=keyword|ml`, cache method `ml-v1`.
-- v3: Evaluation. Compare detected segments of keyword vs. ml with SponsorBlock data
-  (as ground truth) on 20–50 videos that are NOT in the training dataset.
-  Report precision/recall per method in the README.
+  3. `ml_detector.py` and `embed_detector.py` (multilingual sentence embeddings +
+     Logistic Regression for cross-lingual transfer to German).
+- v3 (done): Segment-level evaluation (`evaluate.py`) comparing `keyword`, `ml`, and `embed`
+  against SponsorBlock ground truth on held-out English and German test sets.
+- v4 (done): External English training data (`ml-v4`, `embed-v4`), external German eval/calib
+  sets (`de_ext`, `de_calib`), `check_splits.py`, `method=auto` (English → `ml`, German → `embed`),
+  and final README + chart.
 
 ## How we work
-- Always start in plan mode. Show me the plan before writing code.
-- Small steps: one feature per branch, one pull request per feature.
-- Never commit or merge without my review.
+- Small steps: one feature or task per branch, one pull request per branch.
+- Always run `pytest` before merging; PRs are merged once `pytest` is green on the branch.
 - Ask before adding a new dependency.
-- After each change, tell me how to test it manually.
+- Keep `check_splits.py` green whenever touching dataset/eval scripts.
 
 ## Code style
 - Variable and function names in English, descriptive.
@@ -50,4 +54,4 @@ and code review. I want to understand every line that gets merged.
 - When you use a function or syntax that might be new to me, explain it briefly.
 
 ## Out of scope
-- No user accounts, no submitting segments, no Firefox support (for now).
+- No user accounts, no submitting segments, no Firefox support.
