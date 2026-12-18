@@ -308,3 +308,103 @@ def test_auto_without_transcript_returns_404(client, monkeypatch):
 
     assert response.status_code == 404
     assert cache.get_cached_language("abc") is None
+
+
+def test_post_segments_auto_uses_ml_and_never_calls_youtube(client, monkeypatch):
+    fetch_calls = []
+
+    def fail_if_called(video_id):
+        fetch_calls.append(video_id)
+        raise AssertionError("POST /segments must not fetch from YouTube")
+
+    monkeypatch.setattr(transcript, "fetch_transcript", fail_if_called)
+    use_fake_ml_detector(monkeypatch)
+
+    response = client.post(
+        "/segments",
+        json={
+            "video_id": "abc",
+            "language": "en-US",
+            "snippets": SPONSOR_TRANSCRIPT["snippets"],
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {
+        "video_id": "abc",
+        "method": ml_detector.METHOD_NAME,
+        "segments": [{"start": 100.0, "end": 130.0}],
+    }
+    assert fetch_calls == []
+    assert cache.get_cached_language("abc") == "en"
+    assert cache.get_cached_segments("abc", ml_detector.METHOD_NAME) == [{"start": 100.0, "end": 130.0}]
+
+
+def test_post_segments_german_uses_embed_and_subsequent_get_uses_cache(client, monkeypatch):
+    fetch_calls = []
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: fetch_calls.append(video_id))
+    monkeypatch.setattr(embed_detector, "model_is_available", lambda: True)
+    monkeypatch.setattr(embed_detector, "detect_segments", lambda snippets, language: [{"start": 61.0, "end": 75.0}])
+
+    post_response = client.post(
+        "/segments?method=auto",
+        json={
+            "video_id": "de_vid",
+            "language": "de-DE",
+            "snippets": SPONSOR_TRANSCRIPT["snippets"],
+        },
+    )
+    get_response = client.get("/segments/de_vid?method=auto")
+
+    assert post_response.status_code == 200
+    assert post_response.json()["method"] == embed_detector.METHOD_NAME
+    assert get_response.status_code == 200
+    assert get_response.json() == post_response.json()
+    assert fetch_calls == []
+
+
+def test_post_segments_rejects_invalid_inputs_with_422(client):
+    empty_id = client.post("/segments", json={"video_id": "   ", "language": "en", "snippets": SPONSOR_TRANSCRIPT["snippets"]})
+    empty_snippets = client.post("/segments", json={"video_id": "abc", "language": "en", "snippets": []})
+    negative_time = client.post(
+        "/segments",
+        json={"video_id": "abc", "language": "en", "snippets": [{"text": "hi", "start": -1.0, "duration": 2.0}]},
+    )
+    long_text = client.post(
+        "/segments",
+        json={
+            "video_id": "abc",
+            "language": "en",
+            "snippets": [{"text": "a" * (main.MAX_SNIPPET_TEXT_LENGTH + 1), "start": 0.0, "duration": 1.0}],
+        },
+    )
+
+    assert empty_id.status_code == 422
+    assert empty_snippets.status_code == 422
+    assert negative_time.status_code == 422
+    assert long_text.status_code == 422
+
+
+def test_post_segments_rejects_too_many_snippets_with_422(client):
+    snippets = []
+    for index in range(main.MAX_SNIPPET_COUNT + 1):
+        snippets.append({"text": "x", "start": float(index), "duration": 1.0})
+
+    response = client.post("/segments", json={"video_id": "abc", "language": "en", "snippets": snippets})
+
+    assert response.status_code == 422
+
+
+def test_post_segments_rejects_oversized_body_with_413(client, monkeypatch):
+    monkeypatch.setattr(main, "MAX_POST_BODY_BYTES", 200)
+
+    response = client.post(
+        "/segments",
+        json={
+            "video_id": "abc",
+            "language": "en",
+            "snippets": [{"text": "x" * 300, "start": 0.0, "duration": 1.0}],
+        },
+    )
+
+    assert response.status_code == 413

@@ -150,23 +150,138 @@ function onTimeUpdate(event) {
   }
 }
 
-function loadSegments(videoId) {
+const CAPTION_REQUEST_TYPE = "SPONSOR_SKIP_GET_CAPTION_TRACKS";
+const CAPTION_RESPONSE_TYPE = "SPONSOR_SKIP_CAPTION_TRACKS";
+const CAPTION_BRIDGE_TIMEOUT_MS = 2000;
+let nextBridgeRequestId = 1;
+
+function sendMessageAsync(message) {
+  return new Promise(function (resolve) {
+    chrome.runtime.sendMessage(message, function (response) {
+      if (chrome.runtime.lastError) {
+        resolve({ ok: false, error: chrome.runtime.lastError.message });
+        return;
+      }
+      resolve(response);
+    });
+  });
+}
+
+function requestCaptionTracks(videoId) {
+  return new Promise(function (resolve) {
+    const requestId = nextBridgeRequestId++;
+    let settled = false;
+
+    function finish(tracks) {
+      if (settled) {
+        return;
+      }
+      settled = true;
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      resolve(tracks);
+    }
+
+    function onMessage(event) {
+      if (event.source !== window || !event.data || event.data.type !== CAPTION_RESPONSE_TYPE) {
+        return;
+      }
+      if (event.data.requestId !== requestId || event.data.videoId !== videoId) {
+        return;
+      }
+      finish(event.data.ok && Array.isArray(event.data.tracks) ? event.data.tracks : null);
+    }
+
+    const timer = setTimeout(function () {
+      finish(null);
+    }, CAPTION_BRIDGE_TIMEOUT_MS);
+
+    window.addEventListener("message", onMessage);
+    window.postMessage({ type: CAPTION_REQUEST_TYPE, requestId: requestId, videoId: videoId }, "*");
+  });
+}
+
+async function fetchAndParseCaptionUrl(url) {
+  try {
+    const response = await fetch(url, { credentials: "include" });
+    if (!response.ok) {
+      return [];
+    }
+    const payload = await response.text();
+    if (!payload) {
+      return [];
+    }
+    return parseTranscriptPayload(payload);
+  } catch (error) {
+    return [];
+  }
+}
+
+async function fetchBrowserTranscript(videoId) {
+  const tracks = await requestCaptionTracks(videoId);
+  if (!tracks || tracks.length === 0) {
+    return null;
+  }
+
+  const selectedTrack = selectCaptionTrack(tracks);
+  if (selectedTrack === null) {
+    return null;
+  }
+
+  const json3Url = buildCaptionUrl(selectedTrack.baseUrl, "json3");
+  let snippets = await fetchAndParseCaptionUrl(json3Url);
+  if (snippets.length === 0 && json3Url !== selectedTrack.baseUrl) {
+    snippets = await fetchAndParseCaptionUrl(selectedTrack.baseUrl);
+  }
+  if (snippets.length === 0) {
+    return null;
+  }
+
+  const language = shortLanguageCode(selectedTrack.languageCode);
+  if (!language) {
+    return null;
+  }
+  return { language: language, snippets: snippets };
+}
+
+async function loadSegments(videoId) {
   currentVideoId = videoId;
   currentSegments = [];
   activeSegment = null;
   hideButton();
 
-  chrome.runtime.sendMessage({ type: "getSegments", videoId: videoId }, function (response) {
-    // The user may have clicked to another video while we were waiting.
+  const browserTranscript = await fetchBrowserTranscript(videoId);
+  // The user may have clicked to another video while we were waiting.
+  if (videoId !== currentVideoId) {
+    return;
+  }
+
+  if (browserTranscript !== null) {
+    const postResponse = await sendMessageAsync({
+      type: "detectSegmentsFromTranscript",
+      videoId: videoId,
+      language: browserTranscript.language,
+      snippets: browserTranscript.snippets,
+    });
     if (videoId !== currentVideoId) {
       return;
     }
-    if (!response || !response.ok) {
-      console.warn("[Sponsor Skip] Could not load segments for " + videoId, response);
+    if (postResponse && postResponse.ok) {
+      currentSegments = postResponse.segments;
       return;
     }
-    currentSegments = response.segments;
-  });
+    console.warn("[Sponsor Skip] POST /segments failed for " + videoId + ", falling back to GET", postResponse);
+  }
+
+  const fallbackResponse = await sendMessageAsync({ type: "getSegments", videoId: videoId });
+  if (videoId !== currentVideoId) {
+    return;
+  }
+  if (!fallbackResponse || !fallbackResponse.ok) {
+    console.warn("[Sponsor Skip] Could not load segments for " + videoId, fallbackResponse);
+    return;
+  }
+  currentSegments = fallbackResponse.segments;
 }
 
 function setUp() {
