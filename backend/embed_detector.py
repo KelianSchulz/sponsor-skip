@@ -8,7 +8,7 @@ reads. TF-IDF (ml_detector) cannot do that: it only knows the words it has seen.
 
 Snippet windows and the gap/length rules are the same as in ml_detector. The
 threshold is not: it is chosen per model on validation videos (train_model.py)
-and saved in the model file. German gets its own threshold (calibrate_language.py),
+and saved in the model file. German gets its own threshold (also train_model.py),
 because the classifier is less sure on German text: on the German calibration
 videos the sponsor reads mostly scored 0.5–0.9, below the English threshold 0.90.
 """
@@ -57,8 +57,8 @@ def load_model():
 
     The thresholds belong to the model: they were calibrated for exactly this
     classifier, and a retrained classifier needs its own. "threshold" is the
-    English one (from train_model.py); "thresholds_by_language" is added by
-    calibrate_language.py and can be missing in a freshly trained model.
+    English one; "thresholds_by_language" holds the calibrated ones (both from
+    train_model.py) and can be missing or empty when no calibration videos existed.
     """
     global _loaded_model
     if _loaded_model is None:

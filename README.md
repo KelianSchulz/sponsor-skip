@@ -5,8 +5,8 @@ A Chrome extension that shows a **"Skip sponsor"** button on YouTube videos. The
 
 > **Status:** learning and portfolio project. v1 (extension) and v2 (backend + three detectors) are done.
 > v3 (evaluation on segment level, on English and German videos that were never used for training) is in progress.
-> All numbers so far are **snippet-level numbers on English test videos**, see [Results so far](#results-so-far).
-> The segment-level results will go into [Evaluation (v3)](#evaluation-v3).
+> [Results so far](#results-so-far) has snippet-level numbers on English test videos. First, **preliminary**
+> segment-level numbers (16 English, 4 German test videos) are in [Evaluation (v3)](#evaluation-v3).
 
 ## Contents
 
@@ -58,7 +58,7 @@ flowchart LR
 - **Detectors** (`keyword_detector.py`, `ml_detector.py`, `embed_detector.py`): turn the transcript into segments, see
   [The three detectors](#the-three-detectors).
 - **Cache** (`backend/cache.py`): SQLite with key `(video_id, method)`. The method name carries a version
-  (`keyword-v2`, `ml-v3`, `embed-v2`), so a retrained model never serves results of the old one. "No sponsor found" is
+  (`keyword-v3`, `ml-v3`, `embed-v3`), so a retrained model never serves results of the old one. "No sponsor found" is
   cached too, because it is a real result. A missing transcript or a YouTube block is not cached, because both can
   change later.
 
@@ -75,6 +75,7 @@ flowchart LR
 | `backend/cache.py` | SQLite cache |
 | `backend/collect_dataset.py` | Builds the training dataset from SponsorBlock labels |
 | `backend/train_model.py` | Calibrates and compares `ml` and `embed` on the same split; saves the `embed` model only with `--save` |
+| `backend/evaluate.py` | Segment-level evaluation of all three detectors (v3) |
 
 ## Setup and running locally
 
@@ -122,8 +123,23 @@ cp .env.example .env                              # optional: add a YouTube Data
 .venv/bin/python collect_dataset.py --count 150 --delay 10
 .venv/bin/python train_model.py                   # calibrates and compares ml and embed, writes nothing
 .venv/bin/python train_model.py --method embed    # only one of them
-.venv/bin/python train_model.py --save            # same, and saves the embed model to models/embed-vN.joblib
+.venv/bin/python train_model.py --save            # same, and saves the embed model (incl. German threshold from data/eval/de_calib) to models/embed-vN.joblib
+.venv/bin/python evaluate.py --english-test-split # segment-level evaluation, see Evaluation (v3)
 ```
+
+Evaluation sets (videos that must never be used for training; `collect_dataset.py` refuses to start if one video is in
+two folders):
+
+```bash
+.venv/bin/python collect_dataset.py --language de --output-dir data/eval/de_calib --count 10 --delay 10  # German threshold calibration only
+.venv/bin/python collect_dataset.py --language de --output-dir data/eval/de --count 20 --delay 10        # German test set
+.venv/bin/python collect_dataset.py --language en --output-dir data/eval/en --count 25 --delay 10        # English test set
+.venv/bin/python evaluate.py --per-video          # evaluates data/eval/en and data/eval/de (never de_calib)
+.venv/bin/python plot_results.py ../docs/results.json ../docs/results.png   # chart for this README
+```
+
+German collection needs `YOUTUBE_API_KEY` in `.env` (language pre-check), because only a few percent of SponsorBlock
+videos are German.
 
 `train_model.py` writes a model **only with `--save`**. Without it, it measures, prints the comparison table and ends
 with `Nothing saved. Use --save to write models/embed-vN.joblib`. This way an experiment can never overwrite the
@@ -140,7 +156,7 @@ Run the same command again later and it continues where it stopped; videos that 
 All detectors take the transcript snippets (`{text, start, duration}`) and return segments. All use
 `segment_merging.py` to turn single sponsor snippets into segments.
 
-**1. Keyword baseline** (`keyword_detector.py`, `keyword-v2`)
+**1. Keyword baseline** (`keyword_detector.py`, `keyword-v3`)
 - Looks for fixed phrases in English and German, for example "sponsored by", "use code", "unterstützt von",
   "in Kooperation mit", "Rabattcode".
 - Hits less than 45 s apart are merged into one block, because a sponsor read is one continuous part of the video.
@@ -157,7 +173,7 @@ All detectors take the transcript snippets (`{text, start, duration}`) and retur
   Without it, the model could look good by almost always answering "no sponsor".
 - English only: TF-IDF knows only the words it has seen in training, so it cannot work on German transcripts.
 
-**3. Multilingual embeddings + Logistic Regression** (`embed_detector.py`, `embed-v2`)
+**3. Multilingual embeddings + Logistic Regression** (`embed_detector.py`, `embed-v3`)
 - Same snippet windows and the same classifier settings as `ml`, but instead of word weights each window is turned
   into a 384-number vector by the multilingual sentence-embedding model
   [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2).
@@ -165,7 +181,7 @@ All detectors take the transcript snippets (`{text, start, duration}`) and retur
   50+ languages ("this video is sponsored by" ≈ "dieses Video wird gesponsert von"). The idea (cross-lingual transfer)
   is that the classifier therefore also recognises German sponsor reads without a single German training example.
   Whether that works is what v3 measures on German videos.
-- Only the small classifier and its threshold are saved (`models/embed-v2.joblib`, a few KB); the embedding model
+- Only the small classifier and its thresholds are saved (`models/embed-v3.joblib`, a few KB); the embedding model
   itself is not trained.
 
 **From snippets to segments** (`ml` and `embed`, shared code): a snippet counts as sponsor when its probability reaches
@@ -179,8 +195,11 @@ never used for this choice, otherwise the test numbers would be too optimistic.
 - `embed`: the chosen threshold (currently 0.90) is saved together with the classifier.
 - `ml`: the calibrated threshold is only measured. The endpoint keeps using `ml-v3` with 0.5; changing that would need
   a new version `ml-v4`, because the cache still holds `ml-v3` results.
-- The threshold is calibrated on **English** validation videos. A German first check suggests that German needs its own
-  threshold, see [Evaluation (v3)](#evaluation-v3).
+- That threshold is calibrated on **English** validation videos. German gets its own `embed` threshold, **0.75**,
+  chosen with the same rule on the 10 German calibration videos in `data/eval/de_calib/` for exactly the final
+  classifier (`train_model.py --save` does this step too). It is stored in the same model file (`embed-v3`) as
+  `thresholds_by_language`; the classifier itself is unchanged. The detector picks the
+  threshold by the transcript language. See [Evaluation (v3)](#evaluation-v3) for why.
 
 Why not an LLM (the original plan): these models are fast, free and run offline, and the TF-IDF model can be read
 directly: its learned word weights show what it reacts to.
@@ -232,7 +251,8 @@ directly: its learned word weights show what it reacts to.
 The split is made on the dataset of that time, so **the test videos differ per row** (5 → 8 → 16). The rows are not a
 strict before/after comparison. More data mainly made the test set larger and therefore the numbers more reliable.
 
-**`ml` vs. `embed` on the same videos** (78 videos, `ml-v3` setup vs. `embed-v2`)
+**`ml` vs. `embed` on the same videos** (78 videos, `ml-v3` setup vs. the `embed` classifier of `embed-v2`, which
+`embed-v3` keeps unchanged)
 
 | | |
 |---|---|
@@ -263,7 +283,7 @@ How to read these numbers:
 ## Evaluation (v3)
 
 v3 compares the final **segments** of `keyword`, `ml` and `embed` with the SponsorBlock segments, per language, on
-videos that were **never** in the training dataset. The script is `evaluate.py` (separate pull request).
+videos that were **never** used to train the model that is measured. The script is `evaluate.py`.
 
 Metrics, all computed from time overlap in seconds:
 - **Precision** = overlap with SponsorBlock segments / seconds detected as sponsor.
@@ -273,27 +293,49 @@ Metrics, all computed from time overlap in seconds:
   union (intersection over union). This is closer to what the user sees: does the button show up for this ad at all?
 
 <!-- EVAL-RESULTS:START -->
-> **Placeholder:** filled in from `evaluate.py`. No segment-level numbers exist yet; nothing in this table is measured.
+> **PRELIMINARY.** Segment level, on **16 English** and **4 German** test videos. These are first impressions with
+> wide error margins, not final results.
 
-| Language | Method | Videos | Precision | Recall | F1 | Segments hit IoU ≥ 0.5 |
-|---|---|---|---|---|---|---|
-| en | `keyword` | | | | | |
-| en | `ml` | | | | | |
-| en | `embed` | | | | | |
-| de | `keyword` | | | | | |
-| de | `ml` | | | | | |
-| de | `embed` | | | | | |
+| Language | Method | Videos | No true segment | No detection | P (mean/video) | R (mean/video) | F1 (mean/video) | P (pooled) | R (pooled) | F1 (pooled) | Segments hit (IoU ≥ 0.5) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| en (test split) | keyword | 16 | 0 | 14 | 1.00 | 0.03 | 0.05 | 1.00 | 0.02 | 0.04 | 0.00 (0/16) |
+| en (test split) | ml | 16 | 0 | 0 | 0.82 | 0.44 | 0.52 | 0.78 | 0.37 | 0.51 | 0.25 (4/16) |
+| en (test split) | embed | 16 | 0 | 1 | 0.63 | 0.54 | 0.49 | 0.42 | 0.45 | 0.44 | 0.50 (8/16) |
+| de | keyword | 4 | 0 | 4 | – | 0.00 | 0.00 | – | 0.00 | 0.00 | 0.00 (0/4) |
+| de | ml | 4 | 0 | 2 | 0.50 | 0.35 | 0.29 | 0.46 | 0.31 | 0.37 | 0.25 (1/4) |
+| de | embed | 4 | 0 | 0 | 0.48 | 0.72 | 0.51 | 0.12 | 0.74 | 0.20 | 0.50 (2/4) |
+
+Produced with `evaluate.py --english-test-split` (`keyword-v3`, `ml-v3`, `embed-v3`).
+
+![Precision and recall per method and language (pooled, segment level, preliminary)](docs/results.png)
+
+*Pooled precision and recall from the table above. Drawn by `backend/plot_results.py` from `docs/results.json`;
+"–" means undefined (keyword detected nothing in German).*
+
+- **"mean/video"** averages the per-video values (videos where a value is undefined are left out, "–" = no value at
+  all); **"pooled"** adds up the seconds of all videos first, so long videos weigh more.
+- **English (`en (test split)`)**: there are no separate English evaluation videos yet. These are the 16 test videos
+  that `train_model.py` holds back (`split_videos(videos, 0.2, 42)`, the same 16 as in
+  [Results so far](#results-so-far)). The shipped `ml-v3` and `embed-v3` were trained on **all** 78 videos, including
+  these 16, so measuring them here would be measuring on training data. `evaluate.py --english-test-split` therefore
+  **retrains** `ml` and the `embed` classifier in memory on the other **62** videos (same code and settings, nothing
+  saved) and evaluates on the 16. `ml` uses its threshold 0.5 like `ml-v3`; `embed` uses the English threshold 0.90
+  from `embed-v3`, which was chosen on validation videos inside the 62. `keyword` needs no training.
+- **German (`de`)**: the shipped models (trained on English only, so no German video was ever used for training);
+  `embed` uses the German threshold 0.75 from `de_calib`. **Only 4 test videos**, because YouTube blocked the IP during
+  collection. One video more or less changes these numbers a lot.
 <!-- EVAL-RESULTS:END -->
 
 **Evaluation data so far.** YouTube blocked the IP after 14 German evaluation videos: 10 are in `data/eval/de_calib/`
-(only for calibrating a German threshold) and 4 in `data/eval/de/` (test). There are **no English evaluation videos
-yet**. Any German number from 4 test videos is a first impression, not a result.
+(only for calibrating a German threshold) and 4 in `data/eval/de/` (test). There are **no separate English evaluation
+videos yet**; the English rows above use the held-out test split of the training data instead. Any German number from
+4 test videos is a first impression, not a result.
 
 **A first German diagnosis** (one video, `-zpI91CBaCc`, sponsor read at 412–488 s):
 - `embed` gives the snippets inside the sponsor read probabilities of **0.5–0.87**, but all of them lie
   **below the English-calibrated threshold of 0.90**, so nothing is detected. This is why German gets its own threshold, calibrated on `de_calib`.
 - `keyword` misses common German phrasings such as "mit meinem Code", "Link ist in der Beschreibung" and
-  "fürs Sponsern". More German keywords are being added.
+  "fürs Sponsern". `keyword-v3` adds some of them ("mit meinem Code", "Link ist in der Beschreibung", "sponsern").
 
 ## Known limitations
 
@@ -304,9 +346,10 @@ yet**. Any German number from 4 test videos is a first impression, not a result.
 - **Thresholds are language-specific.** A threshold calibrated on English does not fit German (see the diagnosis
   above). Each language needs its own calibration videos, which in turn must never be used as test videos.
 - **English-only training.** `ml` gives poor results on German transcripts. `embed` is meant to transfer, but that is
-  not measured yet on enough videos. The keyword baseline knows English and German phrases, but misses many German
-  variants.
-- **`embed` is weaker than `ml` on English** and still has many false alarms (precision 0.38, see above).
+  measured on only 4 German test videos so far. The keyword baseline knows English and German phrases, but misses many
+  variants: it detected nothing in 14 of 16 English and in all 4 German test videos.
+- **`embed` has many false alarms.** Its pooled precision is 0.42 on English and 0.12 on German (see the preliminary
+  table): in some videos it marks several minutes as sponsor.
 - **Label noise.** SponsorBlock labels are set by people: edges are a few seconds off, and some labels are wrong. Both
   training and evaluation inherit this noise.
 - **Needs a transcript.** Videos without captions can't be analysed.
@@ -320,9 +363,10 @@ yet**. Any German number from 4 test videos is a first impression, not a result.
 - ✅ **v2b:** dataset from SponsorBlock labels (78 videos), TF-IDF + Logistic Regression, `?method=keyword|ml`.
   The extension uses `ml`.
 - ✅ **Cross-lingual detector:** multilingual embeddings + Logistic Regression, trained on English only, `?method=embed`.
-  Threshold calibrated on validation videos (`embed-v2`).
-- ⏳ **v3: evaluation on segment level.** `evaluate.py`, per-language thresholds and more German keywords; English and
-  German test sets of 20–30 videos each that are never used for training.
+  Threshold calibrated on validation videos (`embed-v2`), plus a German threshold (`embed-v3`).
+- ⏳ **v3: evaluation on segment level.** `evaluate.py`, per-language thresholds and more German keywords
+  (`keyword-v3`) are done; preliminary numbers on 16 English and 4 German test videos. Still missing: larger English
+  and German test sets of 20–30 videos each that are never used for training.
 
 Future work (after v3, not started):
 - Collect the missing evaluation videos (English, more German) in small batches spread over time, to stay below
