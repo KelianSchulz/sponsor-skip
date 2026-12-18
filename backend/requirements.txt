@@ -9,3 +9,5 @@ sentence-transformers==6.3.0
 torch==2.16.0
 # Only for plot_results.py (the README chart).
 matplotlib==3.11.2
+# Only for convert_external.py (reads the parquet files of the external dataset).
+pyarrow==26.0.1

@@ -4,6 +4,7 @@ Usage (from the backend/ folder):
     python train_model.py                  # both methods, with comparison; writes nothing
     python train_model.py --method embed   # only one of them
     python train_model.py --save           # also save the embed model
+    python train_model.py --save --force   # replace an existing model file of the same version
 
 Without --save the script only measures and prints. This way a quick experiment
 can never overwrite the committed model by accident.
@@ -403,6 +404,20 @@ def nothing_saved_hint():
     return "Nothing saved. Use --save to write models/" + embed_detector.MODEL_PATH.name
 
 
+def must_refuse_save(model_path, force):
+    """Return True (and explain why) when saving would replace an existing model without --force.
+
+    Same file name means same METHOD_NAME, and the cache stores results under
+    that name. A silently replaced model would mix old and new results.
+    """
+    if not model_path.exists() or force:
+        return False
+    print("Refusing to save: " + str(model_path) + " already exists.")
+    print("Increase DETECTOR_VERSION in the detector module for a new model,")
+    print("or add --force to replace this file on purpose.")
+    return True
+
+
 def save_embed_model(classifier, threshold, thresholds_by_language):
     """Save classifier and thresholds together: they were chosen for exactly this classifier."""
     model_path = embed_detector.MODEL_PATH
@@ -434,7 +449,13 @@ def main():
     # action="store_true": a flag without a value. arguments.save is True when
     # --save is given and False otherwise.
     parser.add_argument("--save", action="store_true", help="save the embed model (default: only measure)")
+    parser.add_argument("--force", action="store_true", help="with --save: replace an existing model file of the same version")
     arguments = parser.parse_args()
+
+    # Checked before training, so a forgotten version bump fails in a second,
+    # not after minutes of embedding.
+    if arguments.save and must_refuse_save(embed_detector.MODEL_PATH, arguments.force):
+        return
 
     videos = load_videos(VIDEOS_DIR)
     if len(videos) < 3:

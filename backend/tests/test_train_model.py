@@ -243,3 +243,38 @@ def test_saved_model_contains_language_thresholds(tmp_path, monkeypatch):
 
     saved = train_model.joblib.load(model_path)
     assert saved == {"classifier": "classifier", "threshold": 0.9, "thresholds_by_language": {"de": 0.75}}
+
+
+def test_save_is_refused_when_model_file_exists(tmp_path, capsys):
+    model_path = tmp_path / "embed-v9.joblib"
+    model_path.write_text("old model")
+
+    assert train_model.must_refuse_save(model_path, force=False) is True
+    assert "Refusing to save" in capsys.readouterr().out
+
+
+def test_save_is_allowed_with_force(tmp_path):
+    model_path = tmp_path / "embed-v9.joblib"
+    model_path.write_text("old model")
+
+    assert train_model.must_refuse_save(model_path, force=True) is False
+
+
+def test_save_is_allowed_when_no_model_file_exists(tmp_path):
+    assert train_model.must_refuse_save(tmp_path / "embed-v9.joblib", force=False) is False
+
+
+def test_main_stops_before_training_when_save_is_refused(tmp_path, monkeypatch):
+    model_path = tmp_path / "embed-v9.joblib"
+    model_path.write_text("old model")
+    monkeypatch.setattr(embed_detector, "MODEL_PATH", model_path)
+    monkeypatch.setattr("sys.argv", ["train_model.py", "--method", "embed", "--save"])
+
+    def fail_on_load(*arguments, **keyword_arguments):
+        raise AssertionError("no videos must be loaded when saving is refused")
+
+    monkeypatch.setattr(train_model, "load_videos", fail_on_load)
+
+    train_model.main()
+
+    assert model_path.read_text() == "old model"
