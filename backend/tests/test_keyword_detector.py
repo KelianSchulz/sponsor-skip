@@ -20,27 +20,37 @@ def test_two_close_hits_become_one_segment():
 
     segments = keyword_detector.detect_segments(snippets)
 
-    # Start of the first hit (60) to end of the last hit (90 + 4).
-    assert segments == [{"start": 60.0, "end": 94.0}]
+    # First hit (60) minus 5 s padding to end of the last hit (90 + 4) plus 30 s padding.
+    assert segments == [{"start": 55.0, "end": 124.0}]
 
 
-def test_single_hit_is_ignored():
+def test_single_hit_becomes_a_padded_segment():
+    # Since keyword-v4 one hit is enough (MIN_HITS = 1).
     snippets = [
         make_snippet("intro", 0.0),
         make_snippet("check the link in the description", 300.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == []
+    assert keyword_detector.detect_segments(snippets) == [{"start": 295.0, "end": 334.0}]
+
+
+def test_padding_does_not_start_before_the_video():
+    snippets = [make_snippet("sponsored by Acme", 2.0)]
+
+    assert keyword_detector.detect_segments(snippets) == [{"start": 0, "end": 36.0}]
 
 
 def test_hits_far_apart_are_not_merged():
-    # Each hit is alone in its cluster, so neither reaches MIN_HITS.
+    # 486 s apart, far more than MAX_GAP_SECONDS: two separate segments.
     snippets = [
         make_snippet("sponsored by Acme", 10.0),
         make_snippet("use code ACME", 500.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == []
+    assert keyword_detector.detect_segments(snippets) == [
+        {"start": 5.0, "end": 44.0},
+        {"start": 495.0, "end": 534.0},
+    ]
 
 
 def test_two_separate_sponsor_blocks():
@@ -55,8 +65,8 @@ def test_two_separate_sponsor_blocks():
     segments = keyword_detector.detect_segments(snippets)
 
     assert segments == [
-        {"start": 10.0, "end": 24.0},
-        {"start": 600.0, "end": 614.0},
+        {"start": 5.0, "end": 54.0},
+        {"start": 595.0, "end": 644.0},
     ]
 
 
@@ -66,7 +76,7 @@ def test_keywords_are_case_insensitive():
         make_snippet("Use Code ACME", 20.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 10.0, "end": 24.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 5.0, "end": 54.0}]
 
 
 def test_empty_transcript():
@@ -81,7 +91,7 @@ def test_german_sponsor_read_is_detected():
         make_snippet("so, zurück zum motor", 120.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 60.0, "end": 74.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 55.0, "end": 104.0}]
 
 
 def test_new_german_phrases_are_keywords():
@@ -96,3 +106,9 @@ def test_spoken_german_sponsor_phrases_are_keywords():
     assert keyword_detector.snippet_contains_keyword("Link ist in der Beschreibung")
     assert keyword_detector.snippet_contains_keyword("Dankeschön an Emma fürs Sponsern")
     assert keyword_detector.snippet_contains_keyword("dieses Video wird gesponsert von")
+
+
+def test_v4_english_phrases_are_keywords():
+    assert keyword_detector.snippet_contains_keyword("a big thank you to Acme")
+    assert keyword_detector.snippet_contains_keyword("go to acme.com/skip")
+    assert keyword_detector.snippet_contains_keyword("Sign up today")
