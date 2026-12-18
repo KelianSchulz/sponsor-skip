@@ -1,10 +1,12 @@
-"""Compare the sponsor snippet classifiers (ml and embed) and optionally save the embed model.
+"""Compare the sponsor snippet classifiers (ml and embed) and optionally save the models.
 
 Usage (from the backend/ folder):
     python train_model.py                  # both methods, with comparison; writes nothing
     python train_model.py --method embed   # only one of them
-    python train_model.py --save           # also save the embed model
+    python train_model.py --save           # also save the model(s) of the chosen method(s)
     python train_model.py --save --force   # replace an existing model file of the same version
+    python train_model.py --external-dir data/external/videos_en   # more English training videos
+    python train_model.py --embedding-cache /some/folder           # reuse embeddings between runs
 
 Without --save the script only measures and prints. This way a quick experiment
 can never overwrite the committed model by accident.
@@ -15,10 +17,16 @@ can never overwrite the committed model by accident.
    on the validation videos. The test videos are never used for this choice.
 3. Train on all train videos, evaluate on the test videos with that threshold.
    Both methods use the SAME videos in every step, so the table is a fair comparison.
-4. embed only, and only with --save: train on ALL videos, choose an extra
-   threshold per language on its calibration videos (see below) and save
-   classifier + thresholds to models/embed-v{N}.joblib. ml is measured only;
-   models/ml-v3.joblib is never written.
+4. Only with --save: train on ALL videos and save the model to
+   models/{ml,embed}-v{N}.joblib. ml is saved as the bare Pipeline and keeps
+   its fixed threshold (ml_detector.SPONSOR_THRESHOLD); embed also gets an
+   extra threshold per language from its calibration videos (see below).
+
+External videos (--external-dir, e.g. converted with convert_external.py) go
+into the FIT part only. So the validation and test videos stay exactly the
+same as without them, and the test numbers of a run with and without external
+data can be compared directly. Before training, check_split_overlaps() stops
+the script if an external video is a test video or any video of data/eval/.
 
 Language thresholds: embed is trained on English only. On German text the
 classifier is less sure, so the English threshold (0.90) throws away most
@@ -31,6 +39,7 @@ because a threshold only fits the classifier it was chosen for.
 """
 
 import argparse
+import hashlib
 import json
 import random
 from pathlib import Path
@@ -97,6 +106,145 @@ def build_texts_and_labels(videos):
             else:
                 labels.append(0)
     return texts, labels
+
+
+def video_ids_of(videos):
+    video_ids = set()
+    for video in videos:
+        video_ids.add(video["video_id"])
+    return video_ids
+
+
+def eval_folder_video_ids(eval_dir):
+    """Return {folder name: set of video ids} for every subfolder of data/eval (de, de_calib, de_ext, ...).
+
+    The ids come from the JSON file names (collect_dataset.py names every file
+    after its video) and from video_ids.txt, so a folder whose transcripts are
+    not downloaded on this machine is still checked.
+    """
+    ids_by_folder = {}
+    if not eval_dir.is_dir():
+        return ids_by_folder
+    for folder in sorted(eval_dir.iterdir()):
+        if not folder.is_dir():
+            continue
+        video_ids = set()
+        for json_file in folder.glob("*.json"):
+            video_ids.add(json_file.stem)
+        ids_file = folder / "video_ids.txt"
+        if ids_file.exists():
+            for line in ids_file.read_text().splitlines():
+                if line.strip() != "":
+                    video_ids.add(line.strip())
+        ids_by_folder[folder.name] = video_ids
+    return ids_by_folder
+
+
+def is_calibration_folder(folder_name):
+    return folder_name.endswith("_calib")
+
+
+def check_split_overlaps(training_ids, test_split_ids, eval_dir):
+    """Return a list of problems (empty = fine). No video may be in two of training / calibration / test.
+
+    training_ids: every video the classifier is trained on (incl. external ones).
+    test_split_ids: the held-out English test videos of split_videos().
+    Every data/eval/{x}_calib folder is calibration, every other data/eval folder is test.
+    """
+    problems = []
+    overlap = training_ids & test_split_ids
+    if len(overlap) > 0:
+        problems.append("training and English test split share " + str(sorted(overlap)))
+
+    ids_by_folder = eval_folder_video_ids(eval_dir)
+    for folder_name, folder_ids in ids_by_folder.items():
+        overlap = training_ids & folder_ids
+        if len(overlap) > 0:
+            problems.append("training and data/eval/" + folder_name + " share " + str(sorted(overlap)))
+
+    # Calibration vs. test: a threshold tuned on a test video makes the test numbers too good.
+    for calibration_name, calibration_ids in ids_by_folder.items():
+        if not is_calibration_folder(calibration_name):
+            continue
+        for test_name, test_ids in ids_by_folder.items():
+            if is_calibration_folder(test_name):
+                continue
+            overlap = calibration_ids & test_ids
+            if len(overlap) > 0:
+                problems.append(
+                    "data/eval/" + calibration_name + " and data/eval/" + test_name + " share " + str(sorted(overlap))
+                )
+    return problems
+
+
+def remove_duplicate_videos(external_videos, own_videos):
+    """Return the external videos that are not already in own_videos (same video id).
+
+    A duplicate would simply count twice in training. That is not a leak, but
+    it gives one video double weight, so it is dropped.
+    """
+    own_ids = video_ids_of(own_videos)
+    kept_videos = []
+    for video in external_videos:
+        if video["video_id"] in own_ids:
+            print("External video", video["video_id"], "is already in the own videos - dropped")
+            continue
+        kept_videos.append(video)
+    return kept_videos
+
+
+def load_external_videos(external_dirs):
+    """Load the videos of every --external-dir folder, in a fixed order."""
+    external_videos = []
+    for external_dir in external_dirs:
+        folder_videos = load_videos(external_dir)
+        print("External videos in", external_dir, ":", len(folder_videos))
+        external_videos.extend(folder_videos)
+    return external_videos
+
+
+def embedding_cache_file(cache_dir, video_id, texts):
+    """Return the cache file for these texts of this video.
+
+    The hash covers the embedding model name and every text, so a different
+    model, context window or transcript gets a new file instead of stale vectors.
+    """
+    hasher = hashlib.sha256()
+    hasher.update(embed_detector.EMBEDDING_MODEL_NAME.encode("utf-8"))
+    for text in texts:
+        hasher.update(b"\n")
+        hasher.update(text.encode("utf-8"))
+    return Path(cache_dir) / (video_id + "-" + hasher.hexdigest()[:16] + ".npy")
+
+
+def embed_videos(videos, cache_dir=None):
+    """Return the embeddings of all snippet texts of the videos, in the order of build_texts_and_labels(videos).
+
+    Embedded one video at a time, so a video embedded once can be reused from
+    cache_dir by every later run (train_model.py and evaluate.py). Encoding is
+    by far the slowest step. cache_dir=None: no cache.
+    """
+    rows_per_video = []
+    for video_number in range(len(videos)):
+        video = videos[video_number]
+        texts, labels = build_texts_and_labels([video])
+        if len(texts) == 0:
+            continue
+        if cache_dir is None:
+            rows_per_video.append(embed_detector.embed_texts(texts))
+            continue
+
+        cache_file = embedding_cache_file(cache_dir, video["video_id"], texts)
+        if cache_file.exists():
+            rows_per_video.append(numpy.load(cache_file))
+            continue
+        embeddings = numpy.asarray(embed_detector.embed_texts(texts))
+        cache_file.parent.mkdir(parents=True, exist_ok=True)
+        numpy.save(cache_file, embeddings)
+        rows_per_video.append(embeddings)
+        if (video_number + 1) % 25 == 0:
+            print("  embedded", video_number + 1, "of", len(videos), "videos")
+    return numpy.concatenate(rows_per_video)
 
 
 def build_pipeline():
@@ -284,11 +432,12 @@ def evaluate_on_test(test_labels, test_sponsor_probabilities, threshold):
     return {"threshold": threshold, "metrics": metrics, "f1_at_default": default_metrics["f1"]}
 
 
-def run_ml(split_texts, split_labels):
-    """Calibrate and evaluate TF-IDF. Nothing is saved: ml-v3 stays as it is.
+def run_ml(split_texts, split_labels, save_model=False):
+    """Calibrate and evaluate TF-IDF; with save_model=True also train on all videos and save.
 
-    Saving a calibrated ml model would need a new version (ml-v4), because the
-    cache still holds ml-v3 results made with the threshold 0.5.
+    The calibrated threshold is only measured. The saved model is used with
+    ml_detector.SPONSOR_THRESHOLD (0.5), like every ml version so far, so a new
+    ml version differs from the old one only in its training data.
     """
     fit_pipeline = train_pipeline(split_texts["fit"], split_labels["fit"])
     validation_probabilities = sponsor_column(fit_pipeline.predict_proba(split_texts["validation"]))
@@ -304,24 +453,38 @@ def run_ml(split_texts, split_labels):
     for word, weight in top_sponsor_words(pipeline, TOP_WORDS_COUNT):
         print("  {:+.2f}  {}".format(weight, word))
 
-    return evaluate_on_test(split_labels["test"], test_probabilities, threshold)
+    result = evaluate_on_test(split_labels["test"], test_probabilities, threshold)
+    if save_model:
+        # Like embed: the saved model uses every video, the test videos included.
+        all_texts = train_texts + split_texts["test"]
+        all_labels = train_labels + split_labels["test"]
+        print()
+        save_ml_model(train_pipeline(all_texts, all_labels), len(all_texts))
+    return result
 
 
-def run_embed(split_texts, split_labels, save_model):
+def run_embed(split_texts, split_labels, save_model, split_embeddings=None, eval_dir=None):
     """Calibrate and evaluate embedding + LR.
 
     With save_model=True, also train on all videos, choose the language
     thresholds and save everything together.
+    split_embeddings: {"fit": ..., "validation": ..., "test": ...} already
+    embedded (e.g. from the cache, see embed_videos); None = embed the texts here.
+    eval_dir: where the {language}_calib folders are (None = EVAL_DIR).
     """
-    total_count = len(split_texts["fit"]) + len(split_texts["validation"]) + len(split_texts["test"])
-    print()
-    print("Embedding", total_count, "texts with", embed_detector.EMBEDDING_MODEL_NAME)
-    print("(the first run downloads the model, ~0.5 GB)")
-    # Encoding is the slow part, so every text is embedded only once and the
-    # vectors are reused for every training below.
-    fit_embeddings = embed_detector.embed_texts(split_texts["fit"])
-    validation_embeddings = embed_detector.embed_texts(split_texts["validation"])
-    test_embeddings = embed_detector.embed_texts(split_texts["test"])
+    if split_embeddings is None:
+        total_count = len(split_texts["fit"]) + len(split_texts["validation"]) + len(split_texts["test"])
+        print()
+        print("Embedding", total_count, "texts with", embed_detector.EMBEDDING_MODEL_NAME)
+        print("(the first run downloads the model, ~0.5 GB)")
+        # Encoding is the slow part, so every text is embedded only once and the
+        # vectors are reused for every training below.
+        split_embeddings = {}
+        for part_name in ["fit", "validation", "test"]:
+            split_embeddings[part_name] = embed_detector.embed_texts(split_texts[part_name])
+    fit_embeddings = split_embeddings["fit"]
+    validation_embeddings = split_embeddings["validation"]
+    test_embeddings = split_embeddings["test"]
 
     fit_classifier = train_embed_classifier(fit_embeddings, split_labels["fit"])
     validation_probabilities = sponsor_column(fit_classifier.predict_proba(validation_embeddings))
@@ -345,15 +508,18 @@ def run_embed(split_texts, split_labels, save_model):
     all_labels = train_labels + split_labels["test"]
     final_classifier = train_embed_classifier(all_embeddings, all_labels)
     print()
-    thresholds_by_language = choose_language_thresholds(final_classifier, threshold)
+    thresholds_by_language = choose_language_thresholds(final_classifier, threshold, eval_dir)
     print()
     save_embed_model(final_classifier, threshold, thresholds_by_language)
+    print("Trained on", len(all_labels), "snippets")
     return result
 
 
-def load_calibration_videos(language):
+def load_calibration_videos(language, eval_dir=None):
+    if eval_dir is None:
+        eval_dir = EVAL_DIR
     videos = []
-    calibration_dir = EVAL_DIR / (language + "_calib")
+    calibration_dir = eval_dir / (language + "_calib")
     for json_file in sorted(calibration_dir.glob("*.json")):
         videos.append(json.loads(json_file.read_text()))
     return videos
@@ -372,14 +538,16 @@ def calibration_probabilities_and_labels(classifier, videos):
     return all_probabilities, all_labels
 
 
-def choose_language_thresholds(classifier, default_threshold):
+def choose_language_thresholds(classifier, default_threshold, eval_dir=None):
     """Return {language: threshold} for every language that has calibration videos."""
+    if eval_dir is None:
+        eval_dir = EVAL_DIR
     thresholds_by_language = {}
     for language in CALIBRATION_LANGUAGES:
-        videos = load_calibration_videos(language)
+        videos = load_calibration_videos(language, eval_dir)
         if len(videos) == 0:
             # Not an error: the model then uses the English threshold for this language.
-            print("No calibration videos in", EVAL_DIR / (language + "_calib"), "- no own threshold for", language)
+            print("No calibration videos in", eval_dir / (language + "_calib"), "- no own threshold for", language)
             continue
 
         probabilities, labels = calibration_probabilities_and_labels(classifier, videos)
@@ -431,6 +599,17 @@ def save_embed_model(classifier, threshold, thresholds_by_language):
     print_version_reminder(embed_detector, overwrote_existing_model)
 
 
+def save_ml_model(pipeline, snippet_count):
+    """Save the bare Pipeline, the same format as ml-v3, so ml_detector.load_model() keeps working."""
+    model_path = ml_detector.MODEL_PATH
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    overwrote_existing_model = model_path.exists()
+    joblib.dump(pipeline, model_path)
+    print("Saved", model_path, "(trained on", snippet_count, "snippets, used with threshold",
+          str(ml_detector.SPONSOR_THRESHOLD) + ")")
+    print_version_reminder(ml_detector, overwrote_existing_model)
+
+
 def build_split_texts_and_labels(fit_videos, validation_videos, test_videos):
     """Return ({"fit": texts, ...}, {"fit": labels, ...}) for the three parts."""
     split_texts = {}
@@ -448,32 +627,72 @@ def main():
     parser.add_argument("--method", choices=["ml", "embed", "both"], default="both", help="which method(s) to run")
     # action="store_true": a flag without a value. arguments.save is True when
     # --save is given and False otherwise.
-    parser.add_argument("--save", action="store_true", help="save the embed model (default: only measure)")
+    parser.add_argument("--save", action="store_true", help="save the model(s) of the chosen method(s) (default: only measure)")
     parser.add_argument("--force", action="store_true", help="with --save: replace an existing model file of the same version")
+    # action="append": the option can be given several times; the values are collected in a list.
+    parser.add_argument(
+        "--external-dir", type=Path, action="append", default=[],
+        help="folder with extra English training videos (only added to the fit part); can be repeated",
+    )
+    parser.add_argument("--videos-dir", type=Path, default=VIDEOS_DIR, help="own videos (default: data/videos)")
+    parser.add_argument("--eval-dir", type=Path, default=EVAL_DIR, help="eval/calibration folders (default: data/eval)")
+    parser.add_argument("--embedding-cache", type=Path, default=None, help="folder to keep embeddings between runs")
     arguments = parser.parse_args()
 
+    detectors_to_save = []
+    if arguments.method in ("ml", "both"):
+        detectors_to_save.append(ml_detector)
+    if arguments.method in ("embed", "both"):
+        detectors_to_save.append(embed_detector)
     # Checked before training, so a forgotten version bump fails in a second,
     # not after minutes of embedding.
-    if arguments.save and must_refuse_save(embed_detector.MODEL_PATH, arguments.force):
-        return
+    if arguments.save:
+        for detector in detectors_to_save:
+            if must_refuse_save(detector.MODEL_PATH, arguments.force):
+                return
 
-    videos = load_videos(VIDEOS_DIR)
+    videos = load_videos(arguments.videos_dir)
     if len(videos) < 3:
-        print("Need at least 3 videos in", VIDEOS_DIR, "- run collect_dataset.py first.")
+        print("Need at least 3 videos in", arguments.videos_dir, "- run collect_dataset.py first.")
         return
 
     # Same call and seed as before, so the test videos are the same 16 as in
     # earlier runs. The validation part is then taken from the train videos only.
     train_videos, test_videos = split_videos(videos, TEST_FRACTION, SPLIT_SEED)
     fit_videos, validation_videos = split_videos(train_videos, VALIDATION_FRACTION, VALIDATION_SEED)
+
+    external_videos = remove_duplicate_videos(load_external_videos(arguments.external_dir), videos)
+    # The test videos are left out on purpose: they are only checked against
+    # the external and eval videos here. (With --save they are trained on at
+    # the end, like before: the final model uses every own video.)
+    training_ids = video_ids_of(train_videos) | video_ids_of(external_videos)
+    problems = check_split_overlaps(training_ids, video_ids_of(test_videos), arguments.eval_dir)
+    if len(problems) > 0:
+        print("Stopped: videos in more than one of training / calibration / test:")
+        for problem in problems:
+            print("  " + problem)
+        return
+    if len(external_videos) > 0:
+        print("Adding", len(external_videos), "external videos to the fit part")
+    fit_videos = fit_videos + external_videos
+
     split_texts, split_labels = build_split_texts_and_labels(fit_videos, validation_videos, test_videos)
     print_split_info(fit_videos, validation_videos, test_videos, split_labels["test"])
 
     results_by_method = {}
     if arguments.method in ("ml", "both"):
-        results_by_method["ml"] = run_ml(split_texts, split_labels)
+        results_by_method["ml"] = run_ml(split_texts, split_labels, arguments.save)
     if arguments.method in ("embed", "both"):
-        results_by_method["embed"] = run_embed(split_texts, split_labels, arguments.save)
+        print()
+        print("Embedding with", embed_detector.EMBEDDING_MODEL_NAME, "(cache:", str(arguments.embedding_cache) + ")")
+        split_embeddings = {
+            "fit": embed_videos(fit_videos, arguments.embedding_cache),
+            "validation": embed_videos(validation_videos, arguments.embedding_cache),
+            "test": embed_videos(test_videos, arguments.embedding_cache),
+        }
+        results_by_method["embed"] = run_embed(
+            split_texts, split_labels, arguments.save, split_embeddings, arguments.eval_dir
+        )
 
     print()
     print("=== Comparison on the same", len(test_videos), "test videos (snippet level) ===")

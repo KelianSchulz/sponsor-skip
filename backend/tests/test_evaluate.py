@@ -355,7 +355,7 @@ def use_fake_training(monkeypatch):
     monkeypatch.setattr(evaluate.train_model, "train_pipeline", fake_train_pipeline)
     monkeypatch.setattr(evaluate.train_model, "train_embed_classifier", fake_train_embed_classifier)
     monkeypatch.setattr(evaluate.embed_detector, "embed_texts", fake_embed_texts)
-    monkeypatch.setattr(evaluate, "shipped_english_embed_threshold", lambda: 0.9)
+    monkeypatch.setattr(evaluate, "shipped_english_embed_threshold", lambda embed_model_path=None: 0.9)
     return trained
 
 
@@ -442,3 +442,91 @@ def test_main_with_english_test_split_prints_labelled_rows(tmp_path, monkeypatch
     assert "| en (test split) | keyword | {} |".format(len(test_ids)) in output
     assert "| en (test split) | ml | {} |".format(len(test_ids)) in output
     assert "| en (test split) | embed | {} |".format(len(test_ids)) in output
+
+
+# --- folders other than the language code, external videos, older model files ---
+
+
+def test_language_of_folder():
+    assert evaluate.language_of_folder("de_ext") == "de"
+    assert evaluate.language_of_folder("en") == "en"
+
+
+def test_main_eval_folder_de_ext_runs_with_language_de_and_skips_calibration(tmp_path, monkeypatch, capsys):
+    fake_detectors = use_fake_detectors(monkeypatch)
+    video = {"video_id": "abc", "sponsor_segments": [segment(10, 20)], "snippets": []}
+    for folder_name in ["de_ext", "de_calib"]:
+        (tmp_path / folder_name).mkdir()
+        (tmp_path / folder_name / "abc.json").write_text(json.dumps(video))
+
+    evaluate.main(["--eval-dir", str(tmp_path), "--eval-folders", "de_ext", "de_calib"])
+
+    output = capsys.readouterr().out
+    assert "| de_ext | lang | 1 |" in output
+    assert "Skipping de_calib" in output
+    # Only de_ext was scored, with the language code "de" (embed picks its threshold by it).
+    assert fake_detectors["lang"].calls == ["de"]
+
+
+def write_external_videos(folder, video_ids):
+    folder.mkdir()
+    for video_id in video_ids:
+        snippets = [{"text": video_id + " part0", "start": 0.0, "duration": 5.0, "is_sponsor": False}]
+        video = {"video_id": video_id, "sponsor_segments": [], "snippets": snippets}
+        (folder / (video_id + ".json")).write_text(json.dumps(video))
+
+
+def test_english_test_split_with_external_videos_trains_on_them_but_never_tests_on_them(tmp_path, monkeypatch):
+    videos_dir = tmp_path / "videos"
+    write_fake_training_videos(videos_dir, 10)
+    write_external_videos(tmp_path / "external", ["videoX1", "videoX2"])
+    trained = use_fake_training(monkeypatch)
+    train_ids, test_ids = expected_split_ids(videos_dir)
+    external_videos = evaluate.train_model.load_videos(tmp_path / "external")
+
+    evaluate.evaluate_english_test_split(videos_dir, False, external_videos, tmp_path / "no_eval_dir")
+
+    expected_training_ids = train_ids | {"videoX1", "videoX2"}
+    assert video_ids_in_texts(trained["ml"].training_inputs) == expected_training_ids
+    assert video_ids_in_texts(trained["embed"].training_inputs) == expected_training_ids
+    assert video_ids_in_texts(trained["ml"].predicted_inputs) == test_ids
+
+
+def test_english_test_split_stops_when_an_external_video_is_an_eval_video(tmp_path, monkeypatch):
+    videos_dir = tmp_path / "videos"
+    write_fake_training_videos(videos_dir, 10)
+    trained = use_fake_training(monkeypatch)
+    write_external_videos(tmp_path / "external", ["videoX1"])
+    eval_dir = tmp_path / "eval"
+    (eval_dir / "de_ext").mkdir(parents=True)
+    (eval_dir / "de_ext" / "video_ids.txt").write_text("videoX1\n")
+    external_videos = evaluate.train_model.load_videos(tmp_path / "external")
+
+    # pytest.raises: the test passes only if the code inside raises this error.
+    with pytest.raises(ValueError):
+        evaluate.evaluate_english_test_split(videos_dir, False, external_videos, eval_dir)
+    assert trained == {}
+
+
+def test_main_uses_given_model_file_and_restores_the_loaded_one(tmp_path, monkeypatch):
+    seen_models = []
+
+    def recording_detect_segments(snippets, language):
+        seen_models.append(evaluate.embed_detector._loaded_model)
+        return []
+
+    fake_detector = types.SimpleNamespace(
+        METHOD_NAME="embed-v9", USES_LANGUAGE=True, detect_segments=recording_detect_segments
+    )
+    monkeypatch.setattr(evaluate, "DETECTORS", {"embed": fake_detector})
+    monkeypatch.setattr(evaluate.embed_detector, "_loaded_model", "current model")
+    model_file = tmp_path / "embed-v3.joblib"
+    evaluate.joblib.dump({"threshold": 0.9, "name": "old"}, model_file)
+    (tmp_path / "de").mkdir()
+    video = {"video_id": "abc", "sponsor_segments": [], "snippets": []}
+    (tmp_path / "de" / "abc.json").write_text(json.dumps(video))
+
+    evaluate.main(["--eval-dir", str(tmp_path), "--embed-model", str(model_file)])
+
+    assert seen_models == [{"threshold": 0.9, "name": "old"}]
+    assert evaluate.embed_detector._loaded_model == "current model"

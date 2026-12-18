@@ -5,8 +5,11 @@ Usage (from the backend/ folder):
     python evaluate.py --per-video              # plus one line per video
     python evaluate.py --eval-dir /path/to/data/eval   # e.g. the main repo's data from a worktree
     python evaluate.py --english-test-split     # plus the 16 held-out English videos of data/videos
+    python evaluate.py --eval-folders de de_ext # other test folders (language = part before "_")
+    python evaluate.py --english-test-split --external-dir data/external/videos_en   # retrain with external videos too
+    python evaluate.py --ml-model models/ml-v3.joblib --embed-model models/embed-v3.joblib   # older versions
 
-Reads {eval-dir}/{language}/*.json (collected with collect_dataset.py --output-dir
+Reads {eval-dir}/{folder}/*.json (collected with collect_dataset.py --output-dir
 data/eval/{language}). The detectors run on the saved snippets, so no YouTube
 request is made. SponsorBlock's sponsor segments are the ground truth.
 
@@ -18,7 +21,14 @@ the ad was skipped.
 this option uses the 16 test videos that train_model.split_videos() holds back
 from data/videos. The shipped ml/embed models were trained on ALL 78 videos,
 including these 16, so ml and embed are retrained in memory on the other 62
-first (see evaluate_english_test_split). Nothing is saved.
+first (see evaluate_english_test_split). Nothing is saved. With --external-dir
+the retraining also uses those external videos (never a test video, checked),
+so "62 own videos" (v3) and "62 own + external" (v4) are measured on the same 16.
+
+--ml-model / --embed-model: use these model files instead of the ones of the
+current DETECTOR_VERSION. This is how an old version (e.g. v3) is measured
+with the same code and the same videos as the new one. For the English test
+split, the embed English threshold is read from the --embed-model file.
 """
 
 import argparse
@@ -36,7 +46,7 @@ DEFAULT_EVAL_DIR = Path(__file__).parent / "data" / "eval"
 # Only these folders are test data. data/eval/de_calib is deliberately NOT in
 # this list: it is the calibration split the German threshold is tuned on, so
 # scoring on it would measure on data the model was fitted to and look too good.
-LANGUAGES = ["en", "de"]
+DEFAULT_EVAL_FOLDERS = ["en", "de"]
 DEFAULT_VIDEOS_DIR = train_model.VIDEOS_DIR
 # Shown in the language column, so these rows are never mistaken for data/eval/en.
 ENGLISH_TEST_SPLIT_LABEL = "en (test split)"
@@ -54,6 +64,15 @@ def load_videos(videos_dir):
     for json_file in sorted(videos_dir.glob("*.json")):
         videos.append(json.loads(json_file.read_text()))
     return videos
+
+
+def language_of_folder(folder_name):
+    """ "de_ext" -> "de", "en" -> "en": the language is the part before the first "_".
+
+    The detectors need the language code (embed picks its threshold by it),
+    while a folder name can say more (de_ext = the larger German test set).
+    """
+    return folder_name.split("_")[0]
 
 
 def run_detector(detector, snippets, language):
@@ -367,17 +386,19 @@ def evaluate_all_methods(videos, language, language_label, per_video):
     return summary_rows
 
 
-def shipped_english_embed_threshold():
-    """The English threshold saved in the shipped embed model file.
+def shipped_english_embed_threshold(embed_model_path=None):
+    """The English threshold saved in the shipped embed model file (or in embed_model_path).
 
     It was chosen on validation videos taken from the 62 train videos only
     (train_model.py), never on the 16 test videos, so it is fair to reuse it.
     Read straight from the file, so embed_detector's loaded model is not touched.
     """
-    return joblib.load(embed_detector.MODEL_PATH)["threshold"]
+    if embed_model_path is None:
+        embed_model_path = embed_detector.MODEL_PATH
+    return joblib.load(embed_model_path)["threshold"]
 
 
-def train_models_without_test_videos(train_videos):
+def train_models_without_test_videos(train_videos, embed_model_path=None, embedding_cache=None):
     """Return (ml model, embed model) trained in memory on train_videos only.
 
     Same training code and settings as the shipped models, only without the
@@ -386,29 +407,49 @@ def train_models_without_test_videos(train_videos):
     texts, labels = train_model.build_texts_and_labels(train_videos)
     ml_model = train_model.train_pipeline(texts, labels)
 
-    print("Embedding", len(texts), "training texts for embed (takes a few minutes)...")
-    embeddings = embed_detector.embed_texts(texts)
+    print("Embedding", len(texts), "training texts for embed (takes a few minutes without cache)...")
+    embeddings = train_model.embed_videos(train_videos, embedding_cache)
     embed_classifier = train_model.train_embed_classifier(embeddings, labels)
     # Same dict layout as the saved embed model (see embed_detector.load_model).
     # No "thresholds_by_language": these rows are English only.
-    embed_model = {"classifier": embed_classifier, "threshold": shipped_english_embed_threshold()}
+    embed_model = {"classifier": embed_classifier, "threshold": shipped_english_embed_threshold(embed_model_path)}
     return ml_model, embed_model
 
 
-def evaluate_english_test_split(videos_dir, per_video):
+def evaluate_english_test_split(
+    videos_dir, per_video, external_videos=None, eval_dir=None, embed_model_path=None, embedding_cache=None
+):
     """Evaluate all methods on the held-out English test videos of train_model.py.
 
     Same split call and seed as train_model.py, so these are exactly the 16
     test videos of the snippet-level results in the README.
+    external_videos: extra training videos (e.g. from data/external/videos_en).
     """
+    if external_videos is None:
+        external_videos = []
+    if eval_dir is None:
+        eval_dir = DEFAULT_EVAL_DIR
     videos = train_model.load_videos(videos_dir)
     if len(videos) < 3:
         print("Need at least 3 videos in", videos_dir, "- skipping the English test split")
         return []
     train_videos, test_videos = train_model.split_videos(videos, train_model.TEST_FRACTION, train_model.SPLIT_SEED)
-    print("English test split:", len(train_videos), "train videos (retrained in memory),", len(test_videos), "test videos")
+    external_videos = train_model.remove_duplicate_videos(external_videos, videos)
 
-    ml_model, embed_model = train_models_without_test_videos(train_videos)
+    # Checked by code, not by hand: a single test video in the training data
+    # would make the numbers too good without anybody noticing.
+    training_ids = train_model.video_ids_of(train_videos) | train_model.video_ids_of(external_videos)
+    problems = train_model.check_split_overlaps(training_ids, train_model.video_ids_of(test_videos), eval_dir)
+    if len(problems) > 0:
+        raise ValueError("Videos in more than one of training / calibration / test: " + "; ".join(problems))
+
+    print(
+        "English test split:", len(train_videos), "own +", len(external_videos),
+        "external train videos (retrained in memory),", len(test_videos), "test videos",
+    )
+    ml_model, embed_model = train_models_without_test_videos(
+        train_videos + external_videos, embed_model_path, embedding_cache
+    )
 
     # The detectors keep their model in _loaded_model and only read the file
     # while it is None. Setting it makes them use the retrained models for this
@@ -446,35 +487,89 @@ def main(argument_list=None):
         default=DEFAULT_VIDEOS_DIR,
         help="training videos for --english-test-split (default: data/videos next to this script)",
     )
+    # nargs="+": one or more values after the option, collected in a list.
+    parser.add_argument(
+        "--eval-folders",
+        nargs="+",
+        default=DEFAULT_EVAL_FOLDERS,
+        help="test folders inside --eval-dir (default: en de); the language is the part before '_'",
+    )
+    parser.add_argument(
+        "--external-dir",
+        type=Path,
+        action="append",
+        default=[],
+        help="with --english-test-split: extra training videos for the retraining; can be repeated",
+    )
+    parser.add_argument("--ml-model", type=Path, default=None, help="ml model file to use instead of the current version")
+    parser.add_argument("--embed-model", type=Path, default=None, help="embed model file to use instead of the current version")
+    parser.add_argument("--embedding-cache", type=Path, default=None, help="folder to keep embeddings between runs")
     arguments = parser.parse_args(argument_list)
 
     # Print the exact model versions, so a table can always be traced back to them.
     print("Methods:")
     for method_name, detector in DETECTORS.items():
         print("  {:<8} {}".format(method_name, detector.METHOD_NAME))
+    if arguments.ml_model is not None:
+        print("  ml model file:   ", arguments.ml_model)
+    if arguments.embed_model is not None:
+        print("  embed model file:", arguments.embed_model)
     print()
 
-    summary_rows = []
-    if arguments.english_test_split:
-        summary_rows.extend(evaluate_english_test_split(arguments.videos_dir, arguments.per_video))
-
-    for language in LANGUAGES:
-        videos_dir = arguments.eval_dir / language
-        if not videos_dir.is_dir():
-            print("Folder", videos_dir, "does not exist - skipping", language)
-            continue
-        videos = load_videos(videos_dir)
-        if len(videos) == 0:
-            print("No videos in", videos_dir, "- skipping", language)
-            continue
-
-        summary_rows.extend(evaluate_all_methods(videos, language, language, arguments.per_video))
+    # Load the chosen files into the detectors for this run, and put the
+    # previous models back at the end (try/finally, like evaluate_english_test_split).
+    previous_ml_model = ml_detector._loaded_model
+    previous_embed_model = embed_detector._loaded_model
+    if arguments.ml_model is not None:
+        ml_detector._loaded_model = joblib.load(arguments.ml_model)
+    if arguments.embed_model is not None:
+        embed_detector._loaded_model = joblib.load(arguments.embed_model)
+    try:
+        summary_rows = collect_summary_rows(arguments)
+    finally:
+        ml_detector._loaded_model = previous_ml_model
+        embed_detector._loaded_model = previous_embed_model
 
     print()
     if len(summary_rows) == 0:
         print("No evaluation videos found in", arguments.eval_dir, "- nothing to report.")
         return
     print(format_summary_table(summary_rows))
+
+
+def collect_summary_rows(arguments):
+    summary_rows = []
+    if arguments.english_test_split:
+        external_videos = train_model.load_external_videos(arguments.external_dir)
+        summary_rows.extend(
+            evaluate_english_test_split(
+                arguments.videos_dir,
+                arguments.per_video,
+                external_videos,
+                arguments.eval_dir,
+                arguments.embed_model,
+                arguments.embedding_cache,
+            )
+        )
+
+    for folder_name in arguments.eval_folders:
+        # Never score on calibration videos: the German threshold was tuned on them.
+        if train_model.is_calibration_folder(folder_name):
+            print("Skipping", folder_name, "- calibration folders are not test data")
+            continue
+        videos_dir = arguments.eval_dir / folder_name
+        if not videos_dir.is_dir():
+            print("Folder", videos_dir, "does not exist - skipping", folder_name)
+            continue
+        videos = load_videos(videos_dir)
+        if len(videos) == 0:
+            print("No videos in", videos_dir, "- skipping", folder_name)
+            continue
+
+        summary_rows.extend(
+            evaluate_all_methods(videos, language_of_folder(folder_name), folder_name, arguments.per_video)
+        )
+    return summary_rows
 
 
 if __name__ == "__main__":
