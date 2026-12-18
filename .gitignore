@@ -228,3 +228,7 @@ backend/cache.sqlite3
 # Training data: transcripts are third-party content. Only data/video_ids.txt is committed.
 backend/data/videos/
 backend/data/skipped_video_ids.txt
+
+# Local editor settings and the coordination notes of parallel agent workstreams: personal, not project files.
+.vscode/
+STATUS.md

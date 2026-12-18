@@ -1,8 +1,12 @@
-"""Compare the sponsor snippet classifiers (ml and embed) and save the embed model.
+"""Compare the sponsor snippet classifiers (ml and embed) and optionally save the embed model.
 
 Usage (from the backend/ folder):
-    python train_model.py                  # both methods, with comparison
+    python train_model.py                  # both methods, with comparison; writes nothing
     python train_model.py --method embed   # only one of them
+    python train_model.py --save           # also save the embed model
+
+Without --save the script only measures and prints. This way a quick experiment
+can never overwrite the committed model by accident.
 
 1. Split the videos into train/test (on video level), and the train videos
    once more into fit/validation.
@@ -10,8 +14,9 @@ Usage (from the backend/ folder):
    on the validation videos. The test videos are never used for this choice.
 3. Train on all train videos, evaluate on the test videos with that threshold.
    Both methods use the SAME videos in every step, so the table is a fair comparison.
-4. embed only: train on ALL videos and save classifier + threshold to
-   models/embed-v{N}.joblib. ml is measured only; models/ml-v3.joblib is never written.
+4. embed only, and only with --save: train on ALL videos and save classifier +
+   threshold to models/embed-v{N}.joblib. ml is measured only;
+   models/ml-v3.joblib is never written.
 """
 
 import argparse
@@ -288,8 +293,11 @@ def run_ml(split_texts, split_labels):
     return evaluate_on_test(split_labels["test"], test_probabilities, threshold)
 
 
-def run_embed(split_texts, split_labels):
-    """Calibrate and evaluate embedding + LR, then train on all videos and save it with its threshold."""
+def run_embed(split_texts, split_labels, save_model):
+    """Calibrate and evaluate embedding + LR.
+
+    With save_model=True, also train on all videos and save it with its threshold.
+    """
     total_count = len(split_texts["fit"]) + len(split_texts["validation"]) + len(split_texts["test"])
     print()
     print("Embedding", total_count, "texts with", embed_detector.EMBEDDING_MODEL_NAME)
@@ -311,6 +319,11 @@ def run_embed(split_texts, split_labels):
     test_probabilities = sponsor_column(classifier.predict_proba(test_embeddings))
     result = evaluate_on_test(split_labels["test"], test_probabilities, threshold)
 
+    if not save_model:
+        print()
+        print(nothing_saved_hint())
+        return result
+
     # For the saved model we use every video, because more data makes a better
     # model for the endpoint. The threshold is kept from the validation step.
     all_embeddings = numpy.concatenate([train_embeddings, test_embeddings])
@@ -319,6 +332,11 @@ def run_embed(split_texts, split_labels):
     print()
     save_embed_model(final_classifier, threshold)
     return result
+
+
+def nothing_saved_hint():
+    # Shows the real file name, so the hint stays right after a version bump.
+    return "Nothing saved. Use --save to write models/" + embed_detector.MODEL_PATH.name
 
 
 def save_embed_model(classifier, threshold):
@@ -348,6 +366,9 @@ def build_split_texts_and_labels(fit_videos, validation_videos, test_videos):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--method", choices=["ml", "embed", "both"], default="both", help="which method(s) to run")
+    # action="store_true": a flag without a value. arguments.save is True when
+    # --save is given and False otherwise.
+    parser.add_argument("--save", action="store_true", help="save the embed model (default: only measure)")
     arguments = parser.parse_args()
 
     videos = load_videos(VIDEOS_DIR)
@@ -366,7 +387,7 @@ def main():
     if arguments.method in ("ml", "both"):
         results_by_method["ml"] = run_ml(split_texts, split_labels)
     if arguments.method in ("embed", "both"):
-        results_by_method["embed"] = run_embed(split_texts, split_labels)
+        results_by_method["embed"] = run_embed(split_texts, split_labels, arguments.save)
 
     print()
     print("=== Comparison on the same", len(test_videos), "test videos (snippet level) ===")

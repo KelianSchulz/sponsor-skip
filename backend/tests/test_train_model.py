@@ -1,3 +1,4 @@
+import embed_detector
 import train_model
 
 
@@ -135,3 +136,58 @@ def test_choose_threshold_takes_first_on_tie():
 
 def test_sponsor_column_takes_second_value():
     assert train_model.sponsor_column([[0.9, 0.1], [0.3, 0.7]]) == [0.1, 0.7]
+
+
+def fake_embed_texts(texts):
+    """Stand-in for the real embedding model (no download in tests).
+
+    Sponsor-like texts point one way, everything else the other way.
+    """
+    vectors = []
+    for text in texts:
+        if "sponsored" in text or "code" in text or "link" in text:
+            vectors.append([1.0, 0.0])
+        else:
+            vectors.append([0.0, 1.0])
+    return vectors
+
+
+def run_embed_on_fake_videos(monkeypatch, save_model):
+    """Run run_embed on fake data and return the list of save calls."""
+    save_calls = []
+
+    def fake_save_embed_model(classifier, threshold):
+        save_calls.append(threshold)
+
+    def fail_on_dump(*arguments, **keyword_arguments):
+        raise AssertionError("joblib.dump must not be called in this test")
+
+    # monkeypatch replaces a function only for the duration of one test.
+    monkeypatch.setattr(embed_detector, "embed_texts", fake_embed_texts)
+    monkeypatch.setattr(train_model, "save_embed_model", fake_save_embed_model)
+    monkeypatch.setattr(train_model.joblib, "dump", fail_on_dump)
+
+    fit_videos = [make_fake_video("a"), make_fake_video("b")]
+    validation_videos = [make_fake_video("c")]
+    test_videos = [make_fake_video("d")]
+    split_texts, split_labels = train_model.build_split_texts_and_labels(fit_videos, validation_videos, test_videos)
+
+    result = train_model.run_embed(split_texts, split_labels, save_model)
+    assert "metrics" in result
+    return save_calls
+
+
+def test_run_embed_without_save_writes_nothing(monkeypatch, capsys):
+    save_calls = run_embed_on_fake_videos(monkeypatch, save_model=False)
+
+    assert save_calls == []
+    # capsys captures what the code printed.
+    printed = capsys.readouterr().out
+    assert "Nothing saved. Use --save to write models/" + embed_detector.MODEL_PATH.name in printed
+
+
+def test_run_embed_with_save_saves_once(monkeypatch, capsys):
+    save_calls = run_embed_on_fake_videos(monkeypatch, save_model=True)
+
+    assert len(save_calls) == 1
+    assert "Nothing saved" not in capsys.readouterr().out
