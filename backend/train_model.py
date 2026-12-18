@@ -1,13 +1,17 @@
-"""Train the sponsor snippet classifiers (ml and embed) on data/videos/*.json and save them.
+"""Compare the sponsor snippet classifiers (ml and embed) and save the embed model.
 
 Usage (from the backend/ folder):
     python train_model.py                  # both methods, with comparison
     python train_model.py --method embed   # only one of them
 
-1. Split the videos into train/test (on video level). Train each method on the
-   SAME train videos and compare them on the SAME test videos.
-2. Train again on ALL videos and save the models to models/ml-v{N}.joblib
-   and models/embed-v{N}.joblib.
+1. Split the videos into train/test (on video level), and the train videos
+   once more into fit/validation.
+2. Per method: train on the fit videos, choose the threshold with the best F1
+   on the validation videos. The test videos are never used for this choice.
+3. Train on all train videos, evaluate on the test videos with that threshold.
+   Both methods use the SAME videos in every step, so the table is a fair comparison.
+4. embed only: train on ALL videos and save classifier + threshold to
+   models/embed-v{N}.joblib. ml is measured only; models/ml-v3.joblib is never written.
 """
 
 import argparse
@@ -27,6 +31,11 @@ import ml_detector
 VIDEOS_DIR = Path(__file__).parent / "data" / "videos"
 TEST_FRACTION = 0.2
 SPLIT_SEED = 42
+# Taken from the train videos only, so the test videos stay untouched.
+VALIDATION_FRACTION = 0.2
+VALIDATION_SEED = 7
+# The threshold everybody uses without calibration; shown for comparison.
+DEFAULT_THRESHOLD = 0.5
 TOP_WORDS_COUNT = 20
 
 
@@ -152,6 +161,52 @@ def snippet_metrics(true_labels, predicted_labels):
     }
 
 
+def candidate_thresholds():
+    """Return 0.05, 0.10, ..., 0.95."""
+    thresholds = []
+    for step in range(1, 20):
+        # round(): 0.05 * 3 is 0.15000000000000002 in floating point.
+        thresholds.append(round(step * 0.05, 2))
+    return thresholds
+
+
+def labels_at_threshold(sponsor_probabilities, threshold):
+    """Turn probabilities into 0/1 labels: sponsor from this threshold on."""
+    predicted_labels = []
+    for probability in sponsor_probabilities:
+        if probability >= threshold:
+            predicted_labels.append(1)
+        else:
+            predicted_labels.append(0)
+    return predicted_labels
+
+
+def choose_threshold(true_labels, sponsor_probabilities):
+    """Return the candidate threshold with the best F1 (the first one on a tie).
+
+    Must be called with VALIDATION data. Choosing it on the test data would make
+    the test numbers look better than what the model does on new videos.
+    """
+    best_threshold = None
+    best_f1 = -1.0
+    for threshold in candidate_thresholds():
+        predicted_labels = labels_at_threshold(sponsor_probabilities, threshold)
+        f1 = snippet_metrics(true_labels, predicted_labels)["f1"]
+        # ">" and not ">=": on a tie the first (lower) threshold stays.
+        if f1 > best_f1:
+            best_f1 = f1
+            best_threshold = threshold
+    return best_threshold
+
+
+def sponsor_column(probability_rows):
+    """predict_proba gives [no sponsor, sponsor] per row; keep only the sponsor probability."""
+    sponsor_probabilities = []
+    for row in probability_rows:
+        sponsor_probabilities.append(row[1])
+    return sponsor_probabilities
+
+
 def top_sponsor_words(pipeline, count):
     """Return the words/word pairs that push the prediction most towards "sponsor"."""
     vocabulary = pipeline.named_steps["tfidf"].get_feature_names_out()
@@ -166,114 +221,162 @@ def top_sponsor_words(pipeline, count):
     return top_words
 
 
-def print_split_info(train_videos, test_videos, test_labels):
-    print("=== Evaluation on held-out test videos (snippet level) ===")
-    print("Train videos:", len(train_videos))
-    print("Test videos: ", len(test_videos))
+def print_split_info(fit_videos, validation_videos, test_videos, test_labels):
+    print("=== Splits (video level) ===")
+    print("Fit videos:       ", len(fit_videos))
+    print("Validation videos:", len(validation_videos), "(only for choosing the threshold)")
+    print("Test videos:      ", len(test_videos))
     print("Test snippets:", len(test_labels), "of which sponsor:", sum(test_labels))
     print("Border snippets in test (label likely off by one):", count_label_changes(test_videos))
 
 
-def format_comparison_table(metrics_by_method):
-    """Return a small text table, one row per method. metrics_by_method: {name: snippet_metrics(...)}."""
+def format_comparison_table(results_by_method):
+    """Return a small text table, one row per method.
+
+    results_by_method: {name: {"threshold": ..., "metrics": snippet_metrics(...), "f1_at_default": ...}}
+    """
     lines = []
-    lines.append("{:<8} {:>6} {:>6} {:>6} {:>10} {:>7} {:>5}".format("method", "TP", "FP", "FN", "precision", "recall", "F1"))
-    for method_name, metrics in metrics_by_method.items():
+    lines.append(
+        "{:<8} {:>9} {:>6} {:>6} {:>6} {:>10} {:>7} {:>5} {:>8}".format(
+            "method", "threshold", "TP", "FP", "FN", "precision", "recall", "F1", "F1@0.5"
+        )
+    )
+    for method_name, result in results_by_method.items():
+        metrics = result["metrics"]
         lines.append(
-            "{:<8} {:>6} {:>6} {:>6} {:>10.2f} {:>7.2f} {:>5.2f}".format(
+            "{:<8} {:>9.2f} {:>6} {:>6} {:>6} {:>10.2f} {:>7.2f} {:>5.2f} {:>8.2f}".format(
                 method_name,
+                result["threshold"],
                 metrics["true_positives"],
                 metrics["false_positives"],
                 metrics["false_negatives"],
                 metrics["precision"],
                 metrics["recall"],
                 metrics["f1"],
+                result["f1_at_default"],
             )
         )
     return "\n".join(lines)
 
 
-def save_model(model, detector_module):
-    """Save a trained model to the detector's MODEL_PATH and remind about the version."""
-    model_path = detector_module.MODEL_PATH
-    model_path.parent.mkdir(parents=True, exist_ok=True)
-    # Checked before saving: afterwards the file exists in any case.
-    overwrote_existing_model = model_path.exists()
-    # joblib saves Python objects (pipeline or classifier) to a file.
-    joblib.dump(model, model_path)
-    print("Saved", model_path)
-    print_version_reminder(detector_module, overwrote_existing_model)
+def evaluate_on_test(test_labels, test_sponsor_probabilities, threshold):
+    metrics = snippet_metrics(test_labels, labels_at_threshold(test_sponsor_probabilities, threshold))
+    default_metrics = snippet_metrics(test_labels, labels_at_threshold(test_sponsor_probabilities, DEFAULT_THRESHOLD))
+    return {"threshold": threshold, "metrics": metrics, "f1_at_default": default_metrics["f1"]}
 
 
-def run_ml(train_texts, train_labels, test_texts, test_labels, all_texts, all_labels):
-    """Train/evaluate TF-IDF, then train on all videos and save. Returns the test metrics."""
+def run_ml(split_texts, split_labels):
+    """Calibrate and evaluate TF-IDF. Nothing is saved: ml-v3 stays as it is.
+
+    Saving a calibrated ml model would need a new version (ml-v4), because the
+    cache still holds ml-v3 results made with the threshold 0.5.
+    """
+    fit_pipeline = train_pipeline(split_texts["fit"], split_labels["fit"])
+    validation_probabilities = sponsor_column(fit_pipeline.predict_proba(split_texts["validation"]))
+    threshold = choose_threshold(split_labels["validation"], validation_probabilities)
+
+    train_texts = split_texts["fit"] + split_texts["validation"]
+    train_labels = split_labels["fit"] + split_labels["validation"]
     pipeline = train_pipeline(train_texts, train_labels)
-    metrics = snippet_metrics(test_labels, pipeline.predict(test_texts))
+    test_probabilities = sponsor_column(pipeline.predict_proba(split_texts["test"]))
 
     print()
     print("Top", TOP_WORDS_COUNT, "sponsor words of ml (trained on train videos):")
     for word, weight in top_sponsor_words(pipeline, TOP_WORDS_COUNT):
         print("  {:+.2f}  {}".format(weight, word))
 
-    # The test numbers describe this setup. For the saved model we use every
-    # video, because more data makes a better model for the endpoint.
-    print()
-    save_model(train_pipeline(all_texts, all_labels), ml_detector)
-    return metrics
+    return evaluate_on_test(split_labels["test"], test_probabilities, threshold)
 
 
-def run_embed(train_texts, train_labels, test_texts, test_labels):
-    """Train/evaluate embedding + LR, then train on all videos and save. Returns the test metrics."""
+def run_embed(split_texts, split_labels):
+    """Calibrate and evaluate embedding + LR, then train on all videos and save it with its threshold."""
+    total_count = len(split_texts["fit"]) + len(split_texts["validation"]) + len(split_texts["test"])
     print()
-    print("Embedding", len(train_texts) + len(test_texts), "texts with", embed_detector.EMBEDDING_MODEL_NAME)
+    print("Embedding", total_count, "texts with", embed_detector.EMBEDDING_MODEL_NAME)
     print("(the first run downloads the model, ~0.5 GB)")
-    # Encoding is the slow part, so every text is embedded only once. The
-    # final model reuses the same vectors: train + test together = all videos.
-    train_embeddings = embed_detector.embed_texts(train_texts)
-    test_embeddings = embed_detector.embed_texts(test_texts)
+    # Encoding is the slow part, so every text is embedded only once and the
+    # vectors are reused for every training below.
+    fit_embeddings = embed_detector.embed_texts(split_texts["fit"])
+    validation_embeddings = embed_detector.embed_texts(split_texts["validation"])
+    test_embeddings = embed_detector.embed_texts(split_texts["test"])
 
+    fit_classifier = train_embed_classifier(fit_embeddings, split_labels["fit"])
+    validation_probabilities = sponsor_column(fit_classifier.predict_proba(validation_embeddings))
+    threshold = choose_threshold(split_labels["validation"], validation_probabilities)
+
+    # numpy.concatenate glues arrays together row by row.
+    train_embeddings = numpy.concatenate([fit_embeddings, validation_embeddings])
+    train_labels = split_labels["fit"] + split_labels["validation"]
     classifier = train_embed_classifier(train_embeddings, train_labels)
-    metrics = snippet_metrics(test_labels, classifier.predict(test_embeddings))
+    test_probabilities = sponsor_column(classifier.predict_proba(test_embeddings))
+    result = evaluate_on_test(split_labels["test"], test_probabilities, threshold)
 
-    # numpy.concatenate glues the two arrays together row by row.
+    # For the saved model we use every video, because more data makes a better
+    # model for the endpoint. The threshold is kept from the validation step.
     all_embeddings = numpy.concatenate([train_embeddings, test_embeddings])
-    all_labels = list(train_labels) + list(test_labels)
+    all_labels = train_labels + split_labels["test"]
+    final_classifier = train_embed_classifier(all_embeddings, all_labels)
     print()
-    save_model(train_embed_classifier(all_embeddings, all_labels), embed_detector)
-    return metrics
+    save_embed_model(final_classifier, threshold)
+    return result
+
+
+def save_embed_model(classifier, threshold):
+    """Save classifier and threshold together: the threshold was chosen for exactly this model."""
+    model_path = embed_detector.MODEL_PATH
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    # Checked before saving: afterwards the file exists in any case.
+    overwrote_existing_model = model_path.exists()
+    # joblib saves any Python object, here a dict with both parts.
+    joblib.dump({"classifier": classifier, "threshold": threshold}, model_path)
+    print("Saved", model_path, "(threshold {:.2f})".format(threshold))
+    print_version_reminder(embed_detector, overwrote_existing_model)
+
+
+def build_split_texts_and_labels(fit_videos, validation_videos, test_videos):
+    """Return ({"fit": texts, ...}, {"fit": labels, ...}) for the three parts."""
+    split_texts = {}
+    split_labels = {}
+    parts = [("fit", fit_videos), ("validation", validation_videos), ("test", test_videos)]
+    for part_name, part_videos in parts:
+        texts, labels = build_texts_and_labels(part_videos)
+        split_texts[part_name] = texts
+        split_labels[part_name] = labels
+    return split_texts, split_labels
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--method", choices=["ml", "embed", "both"], default="both", help="which model(s) to train")
+    parser.add_argument("--method", choices=["ml", "embed", "both"], default="both", help="which method(s) to run")
     arguments = parser.parse_args()
 
     videos = load_videos(VIDEOS_DIR)
-    if len(videos) < 2:
-        print("Need at least 2 videos in", VIDEOS_DIR, "- run collect_dataset.py first.")
+    if len(videos) < 3:
+        print("Need at least 3 videos in", VIDEOS_DIR, "- run collect_dataset.py first.")
         return
 
-    # One split for both methods, so the comparison is fair.
+    # Same call and seed as before, so the test videos are the same 16 as in
+    # earlier runs. The validation part is then taken from the train videos only.
     train_videos, test_videos = split_videos(videos, TEST_FRACTION, SPLIT_SEED)
-    train_texts, train_labels = build_texts_and_labels(train_videos)
-    test_texts, test_labels = build_texts_and_labels(test_videos)
-    all_texts, all_labels = build_texts_and_labels(videos)
-    print_split_info(train_videos, test_videos, test_labels)
+    fit_videos, validation_videos = split_videos(train_videos, VALIDATION_FRACTION, VALIDATION_SEED)
+    split_texts, split_labels = build_split_texts_and_labels(fit_videos, validation_videos, test_videos)
+    print_split_info(fit_videos, validation_videos, test_videos, split_labels["test"])
 
-    metrics_by_method = {}
+    results_by_method = {}
     if arguments.method in ("ml", "both"):
-        metrics_by_method["ml"] = run_ml(train_texts, train_labels, test_texts, test_labels, all_texts, all_labels)
+        results_by_method["ml"] = run_ml(split_texts, split_labels)
     if arguments.method in ("embed", "both"):
-        metrics_by_method["embed"] = run_embed(train_texts, train_labels, test_texts, test_labels)
+        results_by_method["embed"] = run_embed(split_texts, split_labels)
 
     print()
     print("=== Comparison on the same", len(test_videos), "test videos (snippet level) ===")
-    print(format_comparison_table(metrics_by_method))
+    print("threshold: chosen on the validation videos; F1@0.5: same model with the old fixed threshold")
+    print(format_comparison_table(results_by_method))
 
 
 def print_version_reminder(detector_module, overwrote_existing_model):
     method_name = detector_module.METHOD_NAME
-    # __name__ of a module is its file name without ".py", e.g. "ml_detector".
+    # __name__ of a module is its file name without ".py", e.g. "embed_detector".
     module_file = detector_module.__name__ + ".py"
     if overwrote_existing_model:
         print("WARNING: this replaced an existing " + method_name + " model.")

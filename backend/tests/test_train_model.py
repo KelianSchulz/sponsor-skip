@@ -99,11 +99,39 @@ def test_embed_classifier_learns_from_vectors():
 
 
 def test_comparison_table_has_one_row_per_method():
-    metrics = train_model.snippet_metrics([1, 0], [1, 0])
+    result = {"threshold": 0.7, "metrics": train_model.snippet_metrics([1, 0], [1, 0]), "f1_at_default": 0.5}
 
-    table = train_model.format_comparison_table({"ml": metrics, "embed": metrics})
+    table = train_model.format_comparison_table({"ml": result, "embed": result})
 
     lines = table.splitlines()
     assert len(lines) == 3
     assert lines[1].startswith("ml")
     assert lines[2].startswith("embed")
+    assert "0.70" in lines[1]
+
+
+def test_candidate_thresholds():
+    thresholds = train_model.candidate_thresholds()
+
+    assert thresholds[0] == 0.05
+    assert thresholds[-1] == 0.95
+    assert len(thresholds) == 19
+    assert 0.15 in thresholds
+
+
+def test_choose_threshold_prefers_higher_threshold_when_low_scores_are_noise():
+    # Two real sponsor snippets at 0.9, three non-sponsor snippets at 0.6.
+    # At 0.5 all five count as sponsor (F1 0.57); from 0.65 on only the real ones (F1 1.0).
+    true_labels = [1, 1, 0, 0, 0]
+    probabilities = [0.9, 0.9, 0.6, 0.6, 0.6]
+
+    assert train_model.choose_threshold(true_labels, probabilities) == 0.65
+
+
+def test_choose_threshold_takes_first_on_tie():
+    # Every threshold from 0.05 to 0.80 gives the same perfect result.
+    assert train_model.choose_threshold([1, 0], [0.8, 0.0]) == 0.05
+
+
+def test_sponsor_column_takes_second_value():
+    assert train_model.sponsor_column([[0.9, 0.1], [0.3, 0.7]]) == [0.1, 0.7]

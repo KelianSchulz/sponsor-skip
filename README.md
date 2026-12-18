@@ -1,8 +1,265 @@
-# sponsor-skip
-Browser extension that skips YouTube sponsor segments, detected automatically from transcripts
+# Sponsor Skip
 
-## Load the extension locally
+A Chrome extension that shows a **"Skip sponsor"** button on YouTube videos. The sponsor segments are
+**detected automatically from the video transcript** by a small Python backend.
+
+> **Status:** learning and portfolio project. v1 (extension) and v2 (backend + three detectors) are done;
+> v3 (evaluation on unseen English and German videos) is next. The results below are **preliminary**, see
+> [Preliminary results](#preliminary-results).
+
+## What it does and why
+
+While a sponsor segment is playing, a "Skip sponsor" button appears in the player. One click jumps to the end of the segment.
+
+[SponsorBlock](https://sponsor.ajay.app) already does this very well, but it is **crowdsourced**: someone has to watch
+the video and mark the segment first. New videos, or videos from small channels, often have no segments yet.
+
+This project tries the other way round: the backend reads the **transcript** and detects sponsor segments by itself, so
+it works for any video that has a transcript. SponsorBlock is used only as a source of **training labels** and, in v3,
+as the **reference** to measure against (see [Dataset and data decisions](#dataset-and-data-decisions)).
+
+I'm building this to learn agentic programming and code review. Every line that gets merged is one I've reviewed and understood.
+
+## Architecture
+
+```mermaid
+flowchart LR
+    CS["Content script<br/>(youtube.com)"] -->|"message: getSegments"| SW["Service worker<br/>(background.js)"]
+    SW -->|"GET /segments/{id}?method=…"| API["FastAPI<br/>main.py"]
+    API --> C{"SQLite cache<br/>(video_id, method)"}
+    C -->|hit| API
+    C -->|miss| T["Transcript<br/>youtube-transcript-api"]
+    T --> D["Detector<br/>keyword | ml | embed"]
+    D -->|"store, incl. empty result"| C
+```
+
+- **Content script** (`extension/content.js`): watches the video time, shows or hides the button, jumps to the segment
+  end on click. YouTube is a single-page app and reuses the same `<video>` element when you click to the next video,
+  so the script tracks which video the loaded segments belong to.
+- **Service worker** (`extension/background.js`): the only part that talks to the backend. A content script runs in
+  youtube.com's context, and Chrome blocks its requests to `localhost` (CORS / Private Network Access). The service
+  worker runs in the extension's own context and is allowed to through `host_permissions`.
+- **Backend** (`backend/main.py`): `GET /segments/{video_id}?method=keyword|ml|embed` returns `[{start, end}, …]` in
+  seconds. It fetches an English or German transcript.
+- **Cache** (`backend/cache.py`): SQLite with key `(video_id, method)`. The method name carries a version
+  (`keyword-v2`, `ml-v3`, `embed-v2`), so a retrained model never serves results of the old one. "No sponsor found" is
+  cached too, because it is a real result. A missing transcript or a YouTube block is not cached, because both can
+  change later.
+
+| File | Responsibility |
+|---|---|
+| `extension/content.js`, `content.css` | Skip button in the player |
+| `extension/background.js` | Calls the backend |
+| `backend/main.py` | Endpoint, picks the detector, uses the cache |
+| `backend/transcript.py` | Fetches the transcript (`en` or `de`) as plain `{text, start, duration}` dicts plus its language |
+| `backend/keyword_detector.py` | Keyword baseline |
+| `backend/ml_detector.py` | TF-IDF + Logistic Regression detector |
+| `backend/embed_detector.py` | Multilingual sentence embeddings + Logistic Regression detector |
+| `backend/segment_merging.py` | Merges sponsor snippets into segments (shared by all detectors) |
+| `backend/cache.py` | SQLite cache |
+| `backend/collect_dataset.py` | Builds the training dataset from SponsorBlock labels |
+| `backend/train_model.py` | Calibrates and compares `ml` and `embed` on the same split, saves the `embed` model |
+
+## Setup and running locally
+
+Requirements: Python 3 (tested with 3.15), Google Chrome.
+
+**Backend**
+
+```bash
+cd backend
+python3 -m venv .venv
+.venv/bin/pip install -r requirements.txt   # includes PyTorch, a large download
+.venv/bin/python -m pytest                  # all tests, no network needed
+.venv/bin/uvicorn main:app --reload         # http://localhost:8000
+```
+
+```bash
+curl "http://localhost:8000/segments/<video_id>"                # keyword baseline (default)
+curl "http://localhost:8000/segments/<video_id>?method=ml"      # TF-IDF classifier
+curl "http://localhost:8000/segments/<video_id>?method=embed"   # multilingual embedding classifier
+```
+
+The trained classifiers for `ml` and `embed` are in `backend/models/`. The embedding model used by `embed`
+(~0.5 GB) is **not** in the repository: it is downloaded from Hugging Face on the first `embed` request (or the first
+training run) and then loaded from `~/.cache/huggingface`. The first `embed` request takes about 10 s for that reason.
+
+Status codes:
+- `404`: the video has no transcript.
+- `422`: unknown `method`.
+- `503`: YouTube is blocking transcript requests right now (try again later), or the model file for `ml`/`embed` is missing.
+
+**Extension**
+
 1. Open `chrome://extensions` in Chrome.
 2. Turn on "Developer mode" (top right).
 3. Click "Load unpacked" and select the `extension/` folder.
 4. After changing code: click the reload arrow on the extension card, then reload the YouTube tab.
+
+The extension uses `method=ml`. To try another detector, change `DETECTION_METHOD` in `extension/background.js`.
+
+**Rebuilding the dataset and models (optional)**
+
+```bash
+cd backend
+cp .env.example .env                    # optional: add a YouTube Data API key (language pre-check)
+.venv/bin/python collect_dataset.py --count 150 --delay 10
+.venv/bin/python train_model.py         # calibrates and compares ml and embed, saves the embed model
+.venv/bin/python train_model.py --method embed   # only one of them
+```
+
+YouTube blocks an IP after too many transcript requests in a row. `collect_dataset.py` stops cleanly when that happens.
+Run the same command again later and it continues where it stopped; videos that are already saved or were rejected
+(listed with the reason in `data/skipped_video_ids.txt`) are not requested again. After training a new model, increase
+`DETECTOR_VERSION` in `embed_detector.py`. `train_model.py` reminds you to do this. `train_model.py` only *measures*
+`ml`; it never overwrites `models/ml-v3.joblib`.
+
+## The three detectors
+
+All detectors take the transcript snippets (`{text, start, duration}`) and return segments. All use
+`segment_merging.py` to turn single sponsor snippets into segments.
+
+**1. Keyword baseline** (`keyword_detector.py`, `keyword-v2`)
+- Looks for fixed phrases in English and German, for example "sponsored by", "use code", "unterstützt von",
+  "in Kooperation mit", "Rabattcode".
+- Hits less than 45 s apart are merged into one block, because a sponsor read is one continuous part of the video.
+- A block needs at least 2 hits. A single "link in the description" at the end of a video is too often a false alarm.
+- Deliberately simple: it is the baseline the classifiers have to beat.
+
+**2. TF-IDF + Logistic Regression** (`ml_detector.py`, `ml-v3`)
+- Every transcript snippet is classified as sponsor / not sponsor.
+- A single snippet often has only a few words ("use code"). So each snippet is classified **together with its 2
+  neighbours on each side**. The same function builds this text for training and for detection, so both are guaranteed
+  to see the same input.
+- Features: TF-IDF over words and word pairs (`ngram_range=(1, 2)`, `min_df=2`).
+- Classifier: Logistic Regression with `class_weight="balanced"`, because only ~5.5 % of snippets are sponsor.
+  Without it, the model could look good by almost always answering "no sponsor".
+- English only: TF-IDF knows only the words it has seen in training, so it cannot work on German transcripts.
+
+**3. Multilingual embeddings + Logistic Regression** (`embed_detector.py`, `embed-v2`)
+- Same snippet windows and the same classifier settings as `ml`, but instead of word weights each window is turned
+  into a 384-number vector by the multilingual sentence-embedding model
+  [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2).
+- **Trained on English data only.** The embedding model maps sentences with the same meaning to similar vectors across
+  50+ languages ("this video is sponsored by" ≈ "dieses Video wird gesponsert von"). The idea (cross-lingual transfer)
+  is that the classifier therefore also recognises German sponsor reads without a single German training example.
+  Whether that works is what v3 measures on German videos.
+- Only the small classifier and its threshold are saved (`models/embed-v2.joblib`, a few KB); the embedding model
+  itself is not trained.
+
+**From snippets to segments** (`ml` and `embed`, shared code): a snippet counts as sponsor when its probability reaches
+the model's threshold. Gaps of up to 10 s are bridged, because the models often miss single snippets in the middle of
+a sponsor read. Segments shorter than 10 s are dropped.
+
+**Threshold calibration.** A fixed threshold of 0.5 fits some models badly (`embed-v1` had a precision of 0.22 with it).
+`train_model.py` therefore splits the training videos once more into *fit* and *validation* videos, trains on the fit
+videos and picks the threshold (0.05, 0.10, …, 0.95) with the best F1 on the validation videos. The test videos are
+never used for this choice, otherwise the test numbers would be too optimistic.
+- `embed`: the chosen threshold (currently 0.90) is saved together with the classifier.
+- `ml`: the calibrated threshold is only measured. The endpoint keeps using `ml-v3` with 0.5; changing that would need
+  a new version `ml-v4`, because the cache still holds `ml-v3` results.
+
+Why not an LLM (the original plan): these models are fast, free and run offline, and the TF-IDF model can be read
+directly: its learned word weights show what it reacts to.
+
+## Dataset and data decisions
+
+- **Labels from SponsorBlock.** `collect_dataset.py` draws a random sample of videos through SponsorBlock's
+  hash-prefix endpoint (`/api/skipSegments/{4 hex chars}`), which returns all videos whose hashed ID starts with that
+  prefix. A fixed seed makes the sample reproducible. It keeps only segments with category `sponsor` and action type
+  `skip` that the community has not voted down.
+- **English training data only.** TF-IDF learns words. With a small dataset, mixing languages would spread the few
+  examples per word over several languages. An optional pre-check via the YouTube Data API skips videos whose language
+  is set to something else before any transcript is requested. Videos without a language set are still tried.
+  German enters the project only through the `embed` detector (cross-lingual transfer) and, in v3, as a test set.
+- **Segments under 10 s are removed.** A manual check found 4.6 s of intro music labelled as "sponsor". Real sponsor
+  reads are almost always longer.
+- **Label rule and fuzzy edges.** A snippet is labelled sponsor when its **middle** lies inside a SponsorBlock segment.
+  At the edges this is unavoidably fuzzy:
+  - SponsorBlock times are set by hand.
+  - Auto-generated captions overlap in time and don't break at sentence boundaries.
+
+  Example: "100% free. So book today." is clearly part of the ad, but its middle lies 0.06 s after the labelled segment end.
+- **Train/test split on video level** (80/20, fixed seed). Snippets of the same video share the sponsor name, the
+  speaker and the wording. Splitting on snippet level would put parts of the same ad into both training and test and
+  make the numbers look better than they are.
+- **Current size:** 78 English videos, 47,869 snippets, of which 2,639 (5.5 %) are sponsor.
+- **What is in the repository:** only the list of video IDs (`backend/data/video_ids.txt`). Transcripts and the labelled
+  JSON files are not shared, see [License](#data-source-and-license).
+
+<!-- RESULTS:START (78 videos, ml-v3 / embed-v2 – replace this block with the v3 evaluation) -->
+## Preliminary results
+
+*Preliminary: snippet-level evaluation of `train_model.py` on held-out English test videos. Both methods use the same
+fit / validation / test videos.*
+
+| | |
+|---|---|
+| Fit / validation / test videos | 50 / 12 / 16 |
+| Test snippets | 9,525 (573 sponsor) |
+| Test snippets at a label border | 29 |
+
+| Method | Threshold (from validation) | TP | FP | FN | Precision | Recall | F1 | F1 at 0.5 |
+|---|---|---|---|---|---|---|---|---|
+| `ml` (TF-IDF) | 0.40 | 265 | 164 | 308 | 0.62 | 0.46 | 0.53 | 0.46 |
+| `embed` | 0.90 | 215 | 345 | 358 | 0.38 | 0.38 | 0.38 | 0.32 |
+
+How to read these numbers:
+- **Calibration helps both.** With a threshold chosen on validation videos, F1 rises from 0.46 to 0.53 (`ml`) and from
+  0.32 to 0.38 (`embed`). For `embed` it cuts the false alarms from 1,333 to 345.
+- **On English, `ml` is still better.** TF-IDF can use exact sponsor words and names; the embedding model only sees the
+  general meaning of a window. The point of `embed` is German, where `ml` cannot work at all. v3 will show whether it
+  transfers.
+- **The `ml` row is measured only.** The endpoint still serves `ml-v3` with the threshold 0.5 (the "F1 at 0.5" column).
+- **Overfitting on individual sponsors (`ml`).** The words with the highest weights include generic sponsor signals
+  (`sponsor`, `code`, `link`, `com`, `website`), but also names of single sponsors from the training videos
+  (`squarespace`, `netflix`, `therapist`, `insurance`, `coffee`). The model partly learns *which* sponsors appeared
+  instead of *how* sponsor reads sound.
+- **Recall problem in the middle of a sponsor read.** The models usually find the start ("this video is sponsored
+  by …") but miss much of the product description in the middle, whose words differ for every sponsor. On segment
+  level, the 10 s gap bridging partly makes up for this.
+- **Small validation set.** The threshold is chosen on 12 videos, so it is itself a rough estimate.
+- **Snippet level is not what the user sees.** These numbers count snippets. v3 measures overlap in seconds of the
+  final segments on videos that were never in the dataset, including German ones.
+<!-- RESULTS:END -->
+
+## Known limitations
+
+- **English training data only.** `ml` gives poor results on German transcripts. `embed` is meant to transfer to
+  German, but that is not measured yet. The keyword baseline knows English and German phrases.
+- **`embed` is weaker than `ml` on English** and still has many false alarms (precision 0.38, see above).
+- **Needs a transcript.** Videos without captions can't be analysed.
+- **YouTube rate limits.** Fetching many transcripts in a row gets the IP blocked for a while (the endpoint then
+  answers `503`). This affects dataset collection more than normal use, which hits the cache after the first request
+  per video.
+- **Noisy ground truth.** SponsorBlock labels are set by people: edges are a few seconds off, and some labels are wrong.
+- **Large dependency.** `embed` needs PyTorch and a ~0.5 GB model download.
+- **Local only, Chrome only.** The backend runs on `localhost:8000`.
+
+## Roadmap
+
+- ✅ **v1:** extension with a hard-coded segment for one test video.
+- ✅ **v2a:** backend endpoint, transcript fetching, keyword baseline, SQLite cache. The extension uses the backend.
+- ✅ **v2b:** dataset from SponsorBlock labels (78 videos), TF-IDF + Logistic Regression, `?method=keyword|ml`.
+  The extension uses `ml`.
+- ✅ **Cross-lingual detector:** multilingual embeddings + Logistic Regression, trained on English only, `?method=embed`.
+  Threshold calibrated on validation videos (`embed-v2`).
+- ⏳ **v3: evaluation on segment level.**
+  - Compare the segments of `keyword`, `ml` and `embed` with the SponsorBlock segments by time overlap, and report
+    precision, recall and the share of segments hit with IoU ≥ 0.5, per method and per language.
+  - Test sets of 20–30 English and 20–30 German videos that are **never** used for training, so the numbers measure
+    generalisation, and for German, how well `embed` transfers from English.
+
+## Data source and license
+
+**Sponsor segment labels:** [SponsorBlock](https://sponsor.ajay.app). Its
+[API and database](https://sponsor.ajay.app/database) are provided under
+[CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+
+- **Code:** [MIT](LICENSE).
+- **Files derived from SponsorBlock data:** `backend/data/video_ids.txt` and the trained classifiers in
+  `backend/models/` are provided under **CC BY-NC-SA 4.0**, the license of the SponsorBlock data they are derived from.
+  This is a cautious reading of the license, not legal advice.
+- **Embedding model:** [`paraphrase-multilingual-MiniLM-L12-v2`](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2)
+  by sentence-transformers, Apache-2.0. Downloaded at runtime, not redistributed here.
+- **Transcripts** belong to the respective video owners and are not part of this repository.

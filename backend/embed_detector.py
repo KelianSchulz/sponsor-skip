@@ -6,8 +6,9 @@ sponsored by" and "Dieses Video wird gesponsert von" end up close together. So
 a classifier trained on English vectors only can still recognise German sponsor
 reads. TF-IDF (ml_detector) cannot do that: it only knows the words it has seen.
 
-Snippet windows and segment building are the same as in ml_detector, so a
-comparison of the two measures only the difference in the features.
+Snippet windows and the gap/length rules are the same as in ml_detector. The
+threshold is not: it is chosen per model on validation videos (train_model.py)
+and saved in the model file.
 """
 
 from pathlib import Path
@@ -19,11 +20,11 @@ import segment_merging
 
 # Own version, independent of ml_detector. Bump it for every newly trained
 # classifier or a different embedding model; cache key and file name follow.
-DETECTOR_VERSION = 1
+DETECTOR_VERSION = 2
 METHOD_NAME = "embed-v" + str(DETECTOR_VERSION)
 
-# Only the small Logistic Regression is saved here (and committed). The
-# embedding model is downloaded from Hugging Face on first use instead.
+# Only the small Logistic Regression and its threshold are saved here (and
+# committed). The embedding model is downloaded from Hugging Face on first use instead.
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")
 
 # Trained on 50+ languages, small enough (~0.5 GB) to run on a laptop CPU.
@@ -34,24 +35,29 @@ EMBEDDING_BATCH_SIZE = 64
 
 # Both loaded on first use and then kept, like the model in ml_detector.
 _embedding_model = None
-_loaded_classifier = None
+_loaded_model = None
 
 
 class ModelNotAvailableError(Exception):
-    """The classifier file does not exist yet (run train_model.py first)."""
+    """The model file does not exist yet (run train_model.py first)."""
 
 
 def model_is_available():
-    return _loaded_classifier is not None or MODEL_PATH.exists()
+    return _loaded_model is not None or MODEL_PATH.exists()
 
 
-def load_classifier():
-    global _loaded_classifier
-    if _loaded_classifier is None:
+def load_model():
+    """Return {"classifier": trained Logistic Regression, "threshold": float}.
+
+    The threshold belongs to the model: it was calibrated for exactly this
+    classifier, and a retrained classifier needs its own.
+    """
+    global _loaded_model
+    if _loaded_model is None:
         if not MODEL_PATH.exists():
             raise ModelNotAvailableError("No model at " + str(MODEL_PATH))
-        _loaded_classifier = joblib.load(MODEL_PATH)
-    return _loaded_classifier
+        _loaded_model = joblib.load(MODEL_PATH)
+    return _loaded_model
 
 
 def load_embedding_model():
@@ -80,15 +86,15 @@ def detect_segments(snippets):
     if len(snippets) == 0:
         return []
 
-    classifier = load_classifier()
+    model = load_model()
     texts = ml_detector.build_snippet_texts(snippets)
     embeddings = embed_texts(texts)
-    probabilities = classifier.predict_proba(embeddings)
-    # Same threshold and gap/length limits as ml on purpose (see module docstring).
+    probabilities = model["classifier"].predict_proba(embeddings)
+    # Own calibrated threshold, but the same gap/length limits as ml (see module docstring).
     return segment_merging.segments_from_probabilities(
         snippets,
         probabilities,
-        ml_detector.SPONSOR_THRESHOLD,
+        model["threshold"],
         ml_detector.MAX_GAP_SECONDS,
         ml_detector.MIN_SEGMENT_SECONDS,
     )

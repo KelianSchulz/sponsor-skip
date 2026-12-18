@@ -16,17 +16,23 @@ class FakeEmbeddingModel:
         for text in texts:
             if "sponsor" in text or "gesponsert" in text:
                 vectors.append([1.0])
+            elif "unsure" in text:
+                vectors.append([0.5])
             else:
                 vectors.append([0.0])
         return vectors
 
 
 class FakeClassifier:
+    """Sponsor vectors get 0.9, all others 0.1 - unless a text says "unsure" (0.6)."""
+
     def predict_proba(self, embeddings):
         rows = []
         for vector in embeddings:
             if vector[0] == 1.0:
                 rows.append([0.1, 0.9])
+            elif vector[0] == 0.5:
+                rows.append([0.4, 0.6])
             else:
                 rows.append([0.9, 0.1])
         return rows
@@ -35,7 +41,8 @@ class FakeClassifier:
 @pytest.fixture
 def fake_models(monkeypatch):
     monkeypatch.setattr(embed_detector, "_embedding_model", FakeEmbeddingModel())
-    monkeypatch.setattr(embed_detector, "_loaded_classifier", FakeClassifier())
+    # Same shape as the saved model file: classifier plus its calibrated threshold.
+    monkeypatch.setattr(embed_detector, "_loaded_model", {"classifier": FakeClassifier(), "threshold": 0.7})
     # No context window, so each test controls exactly which snippets are hits.
     monkeypatch.setattr(ml_detector, "CONTEXT_SNIPPETS", 0)
 
@@ -69,10 +76,17 @@ def test_no_snippets_gives_no_segments(fake_models):
     assert embed_detector.detect_segments([]) == []
 
 
-def test_missing_classifier_file_raises(monkeypatch, tmp_path):
-    monkeypatch.setattr(embed_detector, "_loaded_classifier", None)
+def test_saved_threshold_is_used_instead_of_0_5(fake_models):
+    # Probability 0.6: sponsor at 0.5, but not at the saved threshold of 0.7.
+    snippets = make_timed_snippets([("unsure one", 60.0), ("unsure two", 64.0), ("unsure three", 68.0)])
+
+    assert embed_detector.detect_segments(snippets) == []
+
+
+def test_missing_model_file_raises(monkeypatch, tmp_path):
+    monkeypatch.setattr(embed_detector, "_loaded_model", None)
     monkeypatch.setattr(embed_detector, "MODEL_PATH", tmp_path / "missing.joblib")
 
     assert embed_detector.model_is_available() is False
     with pytest.raises(embed_detector.ModelNotAvailableError):
-        embed_detector.load_classifier()
+        embed_detector.load_model()
