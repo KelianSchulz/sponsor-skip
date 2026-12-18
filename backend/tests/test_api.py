@@ -163,7 +163,7 @@ def test_missing_model_returns_503_without_fetching_transcript(client, monkeypat
 def test_method_embed_uses_embed_detector(client, monkeypatch):
     monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: SPONSOR_TRANSCRIPT)
     monkeypatch.setattr(embed_detector, "model_is_available", lambda: True)
-    monkeypatch.setattr(embed_detector, "detect_segments", lambda snippets: [{"start": 61.0, "end": 75.0}])
+    monkeypatch.setattr(embed_detector, "detect_segments", lambda snippets, language: [{"start": 61.0, "end": 75.0}])
 
     response = client.get("/segments/abc?method=embed")
 
@@ -180,3 +180,20 @@ def test_missing_embed_model_returns_503(client, monkeypatch):
     response = client.get("/segments/abc?method=embed")
 
     assert response.status_code == 503
+
+
+def test_transcript_language_is_passed_to_embed(client, monkeypatch):
+    german_transcript = {"language": "de", "snippets": SPONSOR_TRANSCRIPT["snippets"]}
+    monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: german_transcript)
+    monkeypatch.setattr(embed_detector, "model_is_available", lambda: True)
+    languages_seen = []
+
+    def fake_detect_segments(snippets, language):
+        languages_seen.append(language)
+        return []
+
+    monkeypatch.setattr(embed_detector, "detect_segments", fake_detect_segments)
+
+    client.get("/segments/abc?method=embed")
+
+    assert languages_seen == ["de"]

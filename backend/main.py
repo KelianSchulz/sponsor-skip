@@ -47,9 +47,13 @@ def get_segments(video_id: str, method: Literal["keyword", "ml", "embed"] = "key
         # 503 = "temporarily unavailable". Not cached: the block usually ends after a while.
         raise HTTPException(status_code=503, detail="YouTube is blocking transcript requests, try again later")
 
-    # fetched["language"] is not needed here: keyword covers both languages,
-    # and embed works across languages by design.
-    segments = detector.detect_segments(fetched["snippets"])
+    # Only embed needs the language (its threshold depends on it). keyword
+    # covers both languages in one list, ml is English only.
+    # getattr(module, name, default) reads a module constant, or the default if it doesn't exist.
+    if getattr(detector, "USES_LANGUAGE", False):
+        segments = detector.detect_segments(fetched["snippets"], fetched["language"])
+    else:
+        segments = detector.detect_segments(fetched["snippets"])
     # An empty list is cached too: "no sponsor found" is a real result.
     cache.save_segments(video_id, method_name, segments)
     return build_response(video_id, method_name, segments)
