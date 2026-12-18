@@ -1,3 +1,5 @@
+import json
+
 import embed_detector
 import train_model
 
@@ -156,7 +158,7 @@ def run_embed_on_fake_videos(monkeypatch, save_model):
     """Run run_embed on fake data and return the list of save calls."""
     save_calls = []
 
-    def fake_save_embed_model(classifier, threshold):
+    def fake_save_embed_model(classifier, threshold, thresholds_by_language):
         save_calls.append(threshold)
 
     def fail_on_dump(*arguments, **keyword_arguments):
@@ -166,6 +168,8 @@ def run_embed_on_fake_videos(monkeypatch, save_model):
     monkeypatch.setattr(embed_detector, "embed_texts", fake_embed_texts)
     monkeypatch.setattr(train_model, "save_embed_model", fake_save_embed_model)
     monkeypatch.setattr(train_model.joblib, "dump", fail_on_dump)
+    # No language calibration here: that part has its own tests below.
+    monkeypatch.setattr(train_model, "CALIBRATION_LANGUAGES", [])
 
     fit_videos = [make_fake_video("a"), make_fake_video("b")]
     validation_videos = [make_fake_video("c")]
@@ -191,3 +195,51 @@ def test_run_embed_with_save_saves_once(monkeypatch, capsys):
 
     assert len(save_calls) == 1
     assert "Nothing saved" not in capsys.readouterr().out
+
+
+def test_calibration_folder_is_never_the_test_folder(tmp_path, monkeypatch):
+    # Videos only in the test folder data/eval/de: calibration must not see them.
+    (tmp_path / "de").mkdir()
+    (tmp_path / "de" / "test1.json").write_text('{"snippets": []}')
+    monkeypatch.setattr(train_model, "EVAL_DIR", tmp_path)
+
+    assert train_model.load_calibration_videos("de") == []
+
+
+def write_calibration_videos(folder, videos):
+    folder.mkdir(parents=True)
+    for video in videos:
+        (folder / (video["video_id"] + ".json")).write_text(json.dumps(video))
+
+
+def test_language_threshold_is_chosen_on_calibration_videos(tmp_path, monkeypatch, capsys):
+    write_calibration_videos(tmp_path / "de_calib", [make_fake_video("x"), make_fake_video("y")])
+    monkeypatch.setattr(train_model, "EVAL_DIR", tmp_path)
+    monkeypatch.setattr(train_model, "CALIBRATION_LANGUAGES", ["de"])
+    monkeypatch.setattr(embed_detector, "embed_texts", fake_embed_texts)
+    texts, labels = train_model.build_texts_and_labels([make_fake_video("a")])
+    classifier = train_model.train_embed_classifier(fake_embed_texts(texts), labels)
+
+    thresholds_by_language = train_model.choose_language_thresholds(classifier, 0.9)
+
+    assert list(thresholds_by_language.keys()) == ["de"]
+    assert 0.0 < thresholds_by_language["de"] < 1.0
+    assert "Calibration 'de'" in capsys.readouterr().out
+
+
+def test_language_without_calibration_videos_gets_no_threshold(tmp_path, monkeypatch):
+    monkeypatch.setattr(train_model, "EVAL_DIR", tmp_path)
+    monkeypatch.setattr(train_model, "CALIBRATION_LANGUAGES", ["de"])
+
+    # The classifier is never used when there are no videos, so None is enough.
+    assert train_model.choose_language_thresholds(None, 0.9) == {}
+
+
+def test_saved_model_contains_language_thresholds(tmp_path, monkeypatch):
+    model_path = tmp_path / "embed-test.joblib"
+    monkeypatch.setattr(embed_detector, "MODEL_PATH", model_path)
+
+    train_model.save_embed_model("classifier", 0.9, {"de": 0.75})
+
+    saved = train_model.joblib.load(model_path)
+    assert saved == {"classifier": "classifier", "threshold": 0.9, "thresholds_by_language": {"de": 0.75}}
