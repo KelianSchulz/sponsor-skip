@@ -79,6 +79,8 @@ python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt   # includes PyTorch, a large download
 .venv/bin/python -m pytest                  # 181 tests, no network needed
 .venv/bin/uvicorn main:app --reload         # http://localhost:8000
+# --reload needs the `watchfiles` package (in requirements.txt). Without it uvicorn polls
+# ~13,600 .py files four times a second and keeps one CPU core busy.
 ```
 
 **Querying the API**
