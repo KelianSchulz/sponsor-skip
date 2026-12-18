@@ -7,6 +7,11 @@ CC BY-NC-SA 4.0), exactly like in collect_dataset.py. No request goes to YouTube
 
 Usage (after downloading the subtitles/ and video_metadata/ parquet files into data/external/scriptsmith/):
     python convert_external.py --language en --max-videos 150
+    python convert_external.py --language en --max-videos 100000 --max-minutes 10 --delay 0.1
+    python convert_external.py --language de --max-videos 100000   # all German videos -> data/external/videos_de/
+
+All parquet parts in subtitles/ are read. Videos without a sponsor segment are
+remembered in <output-dir>/no_sponsor_ids.txt, so a second run skips them.
 
 Needs pyarrow (to read the parquet files). The output folder data/external/
 is gitignored: the captions are third-party content.
@@ -24,6 +29,8 @@ import train_model
 DATA_DIR = Path(__file__).parent / "data"
 # Be polite to the free SponsorBlock API.
 DELAY_SECONDS = 0.2
+# Lives next to the converted videos (gitignored like them).
+NO_SPONSOR_FILE_NAME = "no_sponsor_ids.txt"
 
 
 def ids_in_folder(folder):
@@ -52,13 +59,17 @@ def english_test_split_ids(videos_dir):
     return test_ids
 
 
-def excluded_video_ids(data_dir):
+def excluded_video_ids(data_dir, ignored_folder=None):
     """Every ID an external video must not have.
 
-    - all eval sets (data/eval/<language>/, e.g. de and de_calib): they are test data.
+    - all eval sets (data/eval/<name>/, e.g. de, de_ext and de_calib): test or calibration data.
     - all of data/videos: duplicates would count twice, and the 16 English test
       videos are part of it. The test split is added explicitly as well, so the
       rule still holds if data/videos ever changes.
+    - all converted external folders (data/external/videos_<language>/): a
+      video converted for one language must not show up again in another set.
+
+    ignored_folder (optional) is left out, e.g. a pool whose own videos are checked.
     """
     excluded = set()
     eval_dir = data_dir / "eval"
@@ -70,6 +81,11 @@ def excluded_video_ids(data_dir):
     excluded = excluded | ids_in_folder(videos_dir)
     if videos_dir.exists():
         excluded = excluded | english_test_split_ids(videos_dir)
+    external_dir = data_dir / "external"
+    if external_dir.exists():
+        for external_folder in external_dir.glob("videos_*"):
+            if external_folder.is_dir() and external_folder != ignored_folder:
+                excluded = excluded | ids_in_folder(external_folder)
     return excluded
 
 
@@ -156,50 +172,97 @@ def load_original_languages(source_dir):
     return languages
 
 
+def is_candidate(video_id, caption_language, target_language, original_languages, excluded_ids):
+    """True if this caption track is worth a SponsorBlock request.
+
+    The caption track must be in the target language (not auto-translated) and
+    the video itself must be spoken in it: a German track of an English video
+    is usually a translation, which would not test real German speech.
+    """
+    if video_id in excluded_ids:
+        return False
+    if base_language(caption_language) != target_language:
+        return False
+    if original_languages.get(video_id) != target_language:
+        return False
+    return True
+
+
 def candidate_rows(source_dir, target_language, excluded_ids):
-    """Yield subtitle rows in the target language whose video is spoken in that language."""
+    """Yield subtitle rows (dicts) of all parquet parts that pass is_candidate, each video once."""
     # Imported here so the rest of the module (and its tests) work without pyarrow.
     import pyarrow.parquet
 
     original_languages = load_original_languages(source_dir)
+    seen_ids = set()
     for parquet_file in sorted((source_dir / "subtitles").glob("*.parquet")):
-        table = pyarrow.parquet.read_table(parquet_file)
-        for row in table.to_pylist():
-            if row["video_id"] in excluded_ids:
-                continue
-            if base_language(row["language"]) != target_language:
-                continue
-            if original_languages.get(row["video_id"]) != target_language:
-                continue
-            yield row
+        parquet = pyarrow.parquet.ParquetFile(parquet_file)
+        # iter_batches reads the file piece by piece: one part is ~1 GB, too
+        # much to hold in memory at once. full_text is not needed (the timed
+        # captions are in segments_json), so it is not read at all.
+        batches = parquet.iter_batches(batch_size=500, columns=["video_id", "language", "segments_json"])
+        for batch in batches:
+            for row in batch.to_pylist():
+                if row["video_id"] in seen_ids:
+                    continue
+                if not is_candidate(row["video_id"], row["language"], target_language, original_languages, excluded_ids):
+                    continue
+                seen_ids.add(row["video_id"])
+                yield row
 
 
-def convert(data_dir, target_language, max_videos):
+def read_id_list(file_path):
+    """IDs from a text file with one ID per line (empty set if the file is missing)."""
+    video_ids = set()
+    if not file_path.exists():
+        return video_ids
+    for line in file_path.read_text().splitlines():
+        line = line.strip()
+        if line != "":
+            video_ids.add(line)
+    return video_ids
+
+
+def convert(data_dir, target_language, max_videos, output_dir=None, max_minutes=None, delay_seconds=DELAY_SECONDS):
+    """Convert candidates until max_videos are saved, all are checked, or max_minutes are over."""
     source_dir = data_dir / "external" / "scriptsmith"
-    output_dir = data_dir / "external" / ("videos_" + target_language)
+    if output_dir is None:
+        output_dir = data_dir / "external" / ("videos_" + target_language)
     output_dir.mkdir(parents=True, exist_ok=True)
-    excluded_ids = excluded_video_ids(data_dir)
-    already_saved = ids_in_folder(output_dir)
-    saved_count = len(already_saved)
+    # Videos SponsorBlock has no (usable) sponsor segment for. Remembered so a
+    # second run does not ask for them again.
+    no_sponsor_file = output_dir / NO_SPONSOR_FILE_NAME
+    no_sponsor_ids = read_id_list(no_sponsor_file)
+    excluded_ids = excluded_video_ids(data_dir) | no_sponsor_ids
+    saved_count = len(ids_in_folder(output_dir))
     checked_count = 0
+    remaining_count = 0
+    stopped_by_time = False
+    start_time = time.monotonic()
     for row in candidate_rows(source_dir, target_language, excluded_ids):
-        if saved_count >= max_videos:
-            break
-        if row["video_id"] in already_saved:
+        # Once a limit is reached, the loop only counts the candidates that are left.
+        if saved_count >= max_videos or stopped_by_time:
+            remaining_count += 1
+            continue
+        if max_minutes is not None and time.monotonic() - start_time > max_minutes * 60:
+            stopped_by_time = True
+            remaining_count += 1
             continue
         checked_count += 1
         sponsor_segments = fetch_sponsor_segments(row["video_id"])
-        time.sleep(DELAY_SECONDS)
-        if len(sponsor_segments) == 0:
-            continue
+        time.sleep(delay_seconds)
         snippets = captions_to_snippets(json.loads(row["segments_json"]))
-        if len(snippets) == 0:
+        if len(sponsor_segments) == 0 or len(snippets) == 0:
+            with open(no_sponsor_file, "a") as file:
+                file.write(row["video_id"] + "\n")
             continue
         labelled_snippets = collect_dataset.label_snippets(snippets, sponsor_segments)
         collect_dataset.save_video(output_dir, row["video_id"], target_language, sponsor_segments, labelled_snippets)
         saved_count += 1
-        print(saved_count, row["video_id"], len(sponsor_segments), "segments")
+        print(saved_count, row["video_id"], len(sponsor_segments), "segments", flush=True)
     print("Checked", checked_count, "new videos, now", saved_count, "in", output_dir)
+    print("Remembered without sponsor segment:", len(read_id_list(no_sponsor_file)))
+    print("Candidates left unchecked:", remaining_count)
 
 
 def main():
@@ -208,8 +271,20 @@ def main():
     parser.add_argument("--max-videos", type=int, default=150)
     # A worktree has no data of its own, so the data folder can be given.
     parser.add_argument("--data-dir", type=Path, default=DATA_DIR)
+    # Default: data/external/videos_<language>/ inside the data folder.
+    parser.add_argument("--output-dir", type=Path, default=None)
+    # Stops asking SponsorBlock after this many minutes; a later run continues.
+    parser.add_argument("--max-minutes", type=float, default=None)
+    parser.add_argument("--delay", type=float, default=DELAY_SECONDS)
     arguments = parser.parse_args()
-    convert(arguments.data_dir, arguments.language, arguments.max_videos)
+    convert(
+        arguments.data_dir,
+        arguments.language,
+        arguments.max_videos,
+        arguments.output_dir,
+        arguments.max_minutes,
+        arguments.delay,
+    )
 
 
 if __name__ == "__main__":
