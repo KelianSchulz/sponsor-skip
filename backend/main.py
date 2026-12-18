@@ -19,16 +19,15 @@ DETECTORS = {
 }
 
 # method=auto: which detector to use for which transcript language.
-# Chosen by pooled segment-level F1 from the README evaluation table (evaluate.py, v4, PR #27):
-# - en, test split (16 videos): keyword-v4 0.44, ml-v4 0.65, embed-v4 0.55 -> ml
-#   (ml also has the best recall, 0.65)
-# - de, data/eval/de_ext (60 videos): keyword-v4 0.31, ml-v4 0.14, embed-v4 0.27 -> keyword
-#   Close call: keyword and embed have the same recall (0.24), but embed hits twice as
-#   many ads with IoU >= 0.5 (22 vs 11 of 64). If hits should count more than F1, switch to embed.
-# Only this dict has to change.
+# Rule: highest recall on the language's test set; ties broken by most IoU >= 0.5 hits.
+# (Why recall: the button only offers a skip, so a false alarm costs nothing, while a missed ad does.)
+# Numbers from evaluate.py (v4, PR #27):
+# - en, test split (16 videos): recall keyword-v4 0.43, ml-v4 0.65, embed-v4 0.57 -> ml
+# - de, data/eval/de_ext (60 videos, 64 segments): recall ml-v4 0.08, keyword-v4 0.24 (11/64 hits),
+#   embed-v4 0.24 (22/64 hits) -> embed (tie on recall, 2x IoU >= 0.5 hits)
 AUTO_METHOD_BY_LANGUAGE = {
     "en": "ml",
-    "de": "keyword",
+    "de": "embed",
 }
 # For languages without evaluation numbers: keyword has no model file that could
 # be missing, and its phrase list covers English and German.

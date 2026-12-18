@@ -219,15 +219,27 @@ def test_auto_uses_ml_for_english(client, monkeypatch):
     assert cache.get_cached_segments("abc", ml_detector.METHOD_NAME) == [{"start": 100.0, "end": 130.0}]
 
 
-def test_auto_uses_keyword_for_german(client, monkeypatch):
+def test_auto_uses_embed_for_german(client, monkeypatch):
     monkeypatch.setattr(transcript, "fetch_transcript", lambda video_id: transcript_in_language("de"))
-    use_fake_ml_detector(monkeypatch)
+    monkeypatch.setattr(embed_detector, "model_is_available", lambda: True)
+    languages_seen = []
+
+    def fake_detect_segments(snippets, language):
+        languages_seen.append(language)
+        return [{"start": 61.0, "end": 75.0}]
+
+    monkeypatch.setattr(embed_detector, "detect_segments", fake_detect_segments)
 
     response = client.get("/segments/abc?method=auto")
 
     assert response.status_code == 200
-    assert response.json()["method"] == keyword_detector.METHOD_NAME
-    assert response.json()["segments"] == [{"start": 55.0, "end": 104.0}]
+    assert languages_seen == ["de"]
+    assert response.json() == {
+        "video_id": "abc",
+        "method": embed_detector.METHOD_NAME,
+        "segments": [{"start": 61.0, "end": 75.0}],
+    }
+    assert cache.get_cached_segments("abc", embed_detector.METHOD_NAME) == [{"start": 61.0, "end": 75.0}]
 
 
 def test_auto_uses_keyword_for_unknown_language(client, monkeypatch):
