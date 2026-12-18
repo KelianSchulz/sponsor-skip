@@ -234,3 +234,4 @@ backend/data/skipped_video_ids.txt
 STATUS.md
 # Evaluation transcripts: same reason. Only data/eval/{language}/video_ids.txt is committed.
 backend/data/eval/*/*.json
+backend/data/external/
