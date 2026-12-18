@@ -7,7 +7,7 @@ import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 3
+DETECTOR_VERSION = 4
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
 
 # All lowercase, because we compare against the lowercased snippet text.
@@ -22,6 +22,17 @@ SPONSOR_KEYWORDS = [
     "link in the description",
     "% off",
     "free trial",
+    # Added in keyword-v4. Chosen by counting hits inside vs. outside sponsor
+    # snippets on the 62 TRAINING videos only (never on test videos):
+    # "sponsor" 37 inside / 20 outside (covers "sponsored", "our sponsor" ...),
+    # "sign up" 10/3, ".com/" 6/1, "thank you to" 3/0, "use my link" 2/0.
+    "sponsor",
+    "sign up",
+    ".com/",
+    "thank you to",
+    "use my link",
+    "percent off",
+    "discount",
     # German
     # "sponsert" also matches "gesponsert"; "sponsern" catches "danke fürs Sponsern".
     "sponsert",
@@ -47,13 +58,26 @@ SPONSOR_KEYWORDS = [
     "link unten in der beschreibung",
 ]
 
-# A sponsor read is one continuous block, but keywords inside it can be some
-# distance apart. Hits closer than this belong to the same block.
-MAX_GAP_SECONDS = 45
+# The values below were chosen in keyword-v4 by trying combinations on the 62
+# TRAINING videos (segment-level F1) and checked once on the test sets.
+#   keyword-v3 (45 s, 2 hits, no padding): train F1 0.15, 51 of 62 videos without detection
+#   keyword-v4 (90 s, 1 hit, 5 s / 30 s padding): train F1 0.50, 18 of 62 without detection
 
-# A single hit is too often a false alarm (e.g. "link in the description" at
-# the end of a video). Requiring two hits trades some recall for precision.
-MIN_HITS = 2
+# A sponsor read is one continuous block, but keywords inside it can be far
+# apart (the name at the start, the code at the end). Hits closer than this
+# belong to the same block.
+MAX_GAP_SECONDS = 90
+
+# keyword-v3 required two hits, which left most videos without any detection.
+# With the longer list one hit is enough; the false alarms this adds cost less
+# than the ads that were missed before.
+MIN_HITS = 1
+
+# Keywords usually sit at the start of a read ("this video is sponsored by"),
+# and the read goes on after the last keyword. So the segment is extended a
+# little before the first hit and more after the last one.
+PADDING_BEFORE_SECONDS = 5
+PADDING_AFTER_SECONDS = 30
 
 
 def snippet_contains_keyword(text):
@@ -82,5 +106,9 @@ def detect_segments(snippets):
     for cluster in clusters:
         if len(cluster) < MIN_HITS:
             continue
-        segments.append(segment_merging.cluster_to_segment(cluster))
+        segment = segment_merging.cluster_to_segment(cluster)
+        # max(0, ...): a segment must not start before the video starts.
+        start = max(0, segment["start"] - PADDING_BEFORE_SECONDS)
+        end = segment["end"] + PADDING_AFTER_SECONDS
+        segments.append({"start": start, "end": end})
     return segments

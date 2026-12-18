@@ -58,7 +58,7 @@ flowchart LR
 - **Detectors** (`keyword_detector.py`, `ml_detector.py`, `embed_detector.py`): turn the transcript into segments, see
   [The three detectors](#the-three-detectors).
 - **Cache** (`backend/cache.py`): SQLite with key `(video_id, method)`. The method name carries a version
-  (`keyword-v3`, `ml-v3`, `embed-v3`), so a retrained model never serves results of the old one. "No sponsor found" is
+  (`keyword-v4`, `ml-v3`, `embed-v3`), so a retrained model never serves results of the old one. "No sponsor found" is
   cached too, because it is a real result. A missing transcript or a YouTube block is not cached, because both can
   change later.
 
@@ -156,11 +156,15 @@ Run the same command again later and it continues where it stopped; videos that 
 All detectors take the transcript snippets (`{text, start, duration}`) and return segments. All use
 `segment_merging.py` to turn single sponsor snippets into segments.
 
-**1. Keyword baseline** (`keyword_detector.py`, `keyword-v3`)
-- Looks for fixed phrases in English and German, for example "sponsored by", "use code", "unterstützt von",
-  "in Kooperation mit", "Rabattcode".
-- Hits less than 45 s apart are merged into one block, because a sponsor read is one continuous part of the video.
-- A block needs at least 2 hits. A single "link in the description" at the end of a video is too often a false alarm.
+**1. Keyword baseline** (`keyword_detector.py`, `keyword-v4`)
+- Looks for fixed phrases in English and German, for example "sponsor", "use code", "sign up", ".com/",
+  "unterstützt von", "in Kooperation mit", "Rabattcode", "mit meinem Code".
+- Hits less than 90 s apart are merged into one block, because a sponsor read is one continuous part of the video
+  (the sponsor's name at the start, the code at the end).
+- One hit is enough for a block. The block is extended by 5 s before the first hit and 30 s after the last one,
+  because keywords usually sit at the start of a read and the read continues after them.
+- These rules and the added English phrases were chosen on the 62 **training** videos (`keyword-v3` with "2 hits,
+  45 s, no padding" found nothing in 51 of them) and checked once on the test sets.
 - Deliberately simple: it is the baseline the classifiers have to beat.
 
 **2. TF-IDF + Logistic Regression** (`ml_detector.py`, `ml-v3`)
@@ -298,19 +302,20 @@ Metrics, all computed from time overlap in seconds:
 
 | Language | Method | Videos | No true segment | No detection | P (mean/video) | R (mean/video) | F1 (mean/video) | P (pooled) | R (pooled) | F1 (pooled) | Segments hit (IoU ≥ 0.5) |
 |---|---|---|---|---|---|---|---|---|---|---|---|
-| en (test split) | keyword | 16 | 0 | 14 | 1.00 | 0.03 | 0.05 | 1.00 | 0.02 | 0.04 | 0.00 (0/16) |
+| en (test split) | keyword | 16 | 0 | 4 | 0.45 | 0.51 | 0.38 | 0.45 | 0.43 | 0.44 | 0.50 (8/16) |
 | en (test split) | ml | 16 | 0 | 0 | 0.82 | 0.44 | 0.52 | 0.78 | 0.37 | 0.51 | 0.25 (4/16) |
 | en (test split) | embed | 16 | 0 | 1 | 0.63 | 0.54 | 0.49 | 0.42 | 0.45 | 0.44 | 0.50 (8/16) |
-| de | keyword | 4 | 0 | 4 | – | 0.00 | 0.00 | – | 0.00 | 0.00 | 0.00 (0/4) |
+| de | keyword | 4 | 0 | 2 | 0.33 | 0.50 | 0.25 | 0.32 | 0.50 | 0.39 | 0.25 (1/4) |
 | de | ml | 4 | 0 | 2 | 0.50 | 0.35 | 0.29 | 0.46 | 0.31 | 0.37 | 0.25 (1/4) |
 | de | embed | 4 | 0 | 0 | 0.48 | 0.72 | 0.51 | 0.12 | 0.74 | 0.20 | 0.50 (2/4) |
 
-Produced with `evaluate.py --english-test-split` (`keyword-v3`, `ml-v3`, `embed-v3`).
+Produced with `evaluate.py --english-test-split` (`keyword-v4`, `ml-v3`, `embed-v3`). With `keyword-v3` the keyword
+rows were: English P 1.00 / R 0.02 (0/16 hit, 14 videos without detection), German nothing detected (0/4).
 
 ![Precision and recall per method and language (pooled, segment level, preliminary)](docs/results.png)
 
 *Pooled precision and recall from the table above. Drawn by `backend/plot_results.py` from `docs/results.json`;
-"–" means undefined (keyword detected nothing in German).*
+Every value is defined here; "–" would mean undefined (e.g. no detection at all).*
 
 - **"mean/video"** averages the per-video values (videos where a value is undefined are left out, "–" = no value at
   all); **"pooled"** adds up the seconds of all videos first, so long videos weigh more.
@@ -347,7 +352,8 @@ videos yet**; the English rows above use the held-out test split of the training
   above). Each language needs its own calibration videos, which in turn must never be used as test videos.
 - **English-only training.** `ml` gives poor results on German transcripts. `embed` is meant to transfer, but that is
   measured on only 4 German test videos so far. The keyword baseline knows English and German phrases, but misses many
-  variants: it detected nothing in 14 of 16 English and in all 4 German test videos.
+  variants: `keyword-v3` detected nothing in 14 of 16 English and in all 4 German test videos; `keyword-v4` (one hit
+  is enough, padding) still finds nothing in 4 of 16 English and 2 of 4 German test videos.
 - **`embed` has many false alarms.** Its pooled precision is 0.42 on English and 0.12 on German (see the preliminary
   table): in some videos it marks several minutes as sponsor.
 - **Label noise.** SponsorBlock labels are set by people: edges are a few seconds off, and some labels are wrong. Both
