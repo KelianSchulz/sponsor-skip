@@ -53,7 +53,7 @@ flowchart LR
 - **Service worker** (`extension/background.js`): the only part that talks to the backend. A content script runs in
   youtube.com's context, and Chrome blocks its requests to `localhost` (CORS / Private Network Access). The service
   worker runs in the extension's own context and is allowed to through `host_permissions`.
-- **Backend** (`backend/main.py`): `GET /segments/{video_id}?method=keyword|ml|embed` returns `[{start, end}, …]` in
+- **Backend** (`backend/main.py`): `GET /segments/{video_id}?method=keyword|ml|embed|auto` returns `[{start, end}, …]` in
   seconds. It fetches an English or German transcript.
 - **Detectors** (`keyword_detector.py`, `ml_detector.py`, `embed_detector.py`): turn the transcript into segments, see
   [The three detectors](#the-three-detectors).
@@ -95,7 +95,13 @@ python3 -m venv .venv
 curl "http://localhost:8000/segments/<video_id>"                # keyword baseline (default)
 curl "http://localhost:8000/segments/<video_id>?method=ml"      # TF-IDF classifier
 curl "http://localhost:8000/segments/<video_id>?method=embed"   # multilingual embedding classifier
+curl "http://localhost:8000/segments/<video_id>?method=auto"    # best detector for the transcript language
 ```
+
+`method=auto` picks the detector by transcript language (`AUTO_METHOD_BY_LANGUAGE` in `backend/main.py`: currently
+`en` → `ml`, `de` and others → `keyword`, chosen by pooled F1 in the evaluation below). The response's `method` field
+names the detector that actually ran (e.g. `ml-v3`). If the chosen model file is missing, `auto` falls back to
+`keyword` instead of answering `503`.
 
 The trained classifiers for `ml` and `embed` are in `backend/models/`. The embedding model used by `embed`
 (~0.5 GB) is **not** in the repository: it is downloaded from Hugging Face on the first `embed` request (or the first
@@ -113,7 +119,7 @@ Status codes:
 3. Click "Load unpacked" and select the `extension/` folder.
 4. After changing code: click the reload arrow on the extension card, then reload the YouTube tab.
 
-The extension uses `method=ml`. To try another detector, change `DETECTION_METHOD` in `extension/background.js`.
+The extension uses `method=auto`. To force one detector, change `DETECTION_METHOD` in `extension/background.js`.
 
 **Rebuilding the dataset and models (optional)**
 
