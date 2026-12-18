@@ -70,7 +70,7 @@ def main():
 
     axes[0].set_ylabel("segment level, pooled")
     axes[0].legend(loc="upper right")
-    figure.suptitle("Sponsor detection: precision and recall (preliminary)")
+    figure.suptitle("Sponsor detection (v4): precision and recall")
     figure.tight_layout()
     figure.savefig(output_path, dpi=150)
     print("Saved", output_path)
