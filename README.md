@@ -75,7 +75,6 @@ flowchart LR
 | `backend/cache.py` | SQLite cache |
 | `backend/collect_dataset.py` | Builds the training dataset from SponsorBlock labels |
 | `backend/train_model.py` | Calibrates and compares `ml` and `embed` on the same split; saves the `embed` model only with `--save` |
-| `backend/calibrate_language.py` | Picks an extra `embed` threshold for one language (e.g. German) on its calibration videos |
 | `backend/evaluate.py` | Segment-level evaluation of all three detectors (v3) |
 
 ## Setup and running locally
@@ -125,7 +124,6 @@ cp .env.example .env                              # optional: add a YouTube Data
 .venv/bin/python train_model.py                   # calibrates and compares ml and embed, writes nothing
 .venv/bin/python train_model.py --method embed    # only one of them
 .venv/bin/python train_model.py --save            # same, and saves the embed model to models/embed-vN.joblib
-.venv/bin/python calibrate_language.py --language de --save   # adds the German embed threshold (data/eval/de_calib)
 .venv/bin/python evaluate.py --english-test-split # segment-level evaluation, see Evaluation (v3)
 ```
 
@@ -184,7 +182,8 @@ never used for this choice, otherwise the test numbers would be too optimistic.
 - `ml`: the calibrated threshold is only measured. The endpoint keeps using `ml-v3` with 0.5; changing that would need
   a new version `ml-v4`, because the cache still holds `ml-v3` results.
 - That threshold is calibrated on **English** validation videos. German gets its own `embed` threshold, **0.75**,
-  chosen with the same rule on the 10 German calibration videos in `data/eval/de_calib/` (`calibrate_language.py`).
+  chosen with the same rule on the 10 German calibration videos in `data/eval/de_calib/` (currently by
+  `calibrate_language.py`).
   It is stored in the same model file (`embed-v3`); the classifier itself is unchanged. The detector picks the
   threshold by the transcript language. See [Evaluation (v3)](#evaluation-v3) for why.
 
