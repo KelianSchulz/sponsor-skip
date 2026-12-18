@@ -1,12 +1,16 @@
-"""Train the sponsor snippet classifier on data/videos/*.json and save it.
+"""Train the sponsor snippet classifiers (ml and embed) on data/videos/*.json and save them.
 
 Usage (from the backend/ folder):
-    python train_model.py
+    python train_model.py                  # both methods, with comparison
+    python train_model.py --method embed   # only one of them
 
-1. Split the videos into train/test (on video level), train, print test metrics.
-2. Train again on ALL videos and save the model to models/ml-v1.joblib.
+1. Split the videos into train/test (on video level). Train each method on the
+   SAME train videos and compare them on the SAME test videos.
+2. Train again on ALL videos and save the models to models/ml-v{N}.joblib
+   and models/embed-v{N}.joblib.
 """
 
+import argparse
 import json
 import random
 from pathlib import Path
@@ -17,6 +21,7 @@ from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
 from sklearn.pipeline import Pipeline
 
+import embed_detector
 import ml_detector
 
 VIDEOS_DIR = Path(__file__).parent / "data" / "videos"
@@ -87,6 +92,15 @@ def train_pipeline(texts, labels):
     return pipeline
 
 
+def train_embed_classifier(embeddings, labels):
+    # The same classifier settings as in build_pipeline(), only the input
+    # differs: embedding vectors instead of TF-IDF word weights. No Pipeline
+    # needed, because the embedding model is not trained by us.
+    classifier = LogisticRegression(class_weight="balanced", max_iter=1000)
+    classifier.fit(embeddings, labels)
+    return classifier
+
+
 def count_label_changes(videos):
     """Count snippets directly at a sponsor/non-sponsor border.
 
@@ -152,63 +166,120 @@ def top_sponsor_words(pipeline, count):
     return top_words
 
 
-def print_evaluation(train_videos, test_videos, pipeline):
-    test_texts, test_labels = build_texts_and_labels(test_videos)
-    predicted_labels = pipeline.predict(test_texts)
-    metrics = snippet_metrics(test_labels, predicted_labels)
-
+def print_split_info(train_videos, test_videos, test_labels):
     print("=== Evaluation on held-out test videos (snippet level) ===")
     print("Train videos:", len(train_videos))
     print("Test videos: ", len(test_videos))
     print("Test snippets:", len(test_labels), "of which sponsor:", sum(test_labels))
     print("Border snippets in test (label likely off by one):", count_label_changes(test_videos))
+
+
+def format_comparison_table(metrics_by_method):
+    """Return a small text table, one row per method. metrics_by_method: {name: snippet_metrics(...)}."""
+    lines = []
+    lines.append("{:<8} {:>6} {:>6} {:>6} {:>10} {:>7} {:>5}".format("method", "TP", "FP", "FN", "precision", "recall", "F1"))
+    for method_name, metrics in metrics_by_method.items():
+        lines.append(
+            "{:<8} {:>6} {:>6} {:>6} {:>10.2f} {:>7.2f} {:>5.2f}".format(
+                method_name,
+                metrics["true_positives"],
+                metrics["false_positives"],
+                metrics["false_negatives"],
+                metrics["precision"],
+                metrics["recall"],
+                metrics["f1"],
+            )
+        )
+    return "\n".join(lines)
+
+
+def save_model(model, detector_module):
+    """Save a trained model to the detector's MODEL_PATH and remind about the version."""
+    model_path = detector_module.MODEL_PATH
+    model_path.parent.mkdir(parents=True, exist_ok=True)
+    # Checked before saving: afterwards the file exists in any case.
+    overwrote_existing_model = model_path.exists()
+    # joblib saves Python objects (pipeline or classifier) to a file.
+    joblib.dump(model, model_path)
+    print("Saved", model_path)
+    print_version_reminder(detector_module, overwrote_existing_model)
+
+
+def run_ml(train_texts, train_labels, test_texts, test_labels, all_texts, all_labels):
+    """Train/evaluate TF-IDF, then train on all videos and save. Returns the test metrics."""
+    pipeline = train_pipeline(train_texts, train_labels)
+    metrics = snippet_metrics(test_labels, pipeline.predict(test_texts))
+
     print()
-    print("True positives: ", metrics["true_positives"])
-    print("False positives:", metrics["false_positives"])
-    print("False negatives:", metrics["false_negatives"])
-    print("Precision: {:.2f}".format(metrics["precision"]))
-    print("Recall:    {:.2f}".format(metrics["recall"]))
-    print("F1:        {:.2f}".format(metrics["f1"]))
-    print()
-    print("Top", TOP_WORDS_COUNT, "sponsor words (trained on train videos):")
+    print("Top", TOP_WORDS_COUNT, "sponsor words of ml (trained on train videos):")
     for word, weight in top_sponsor_words(pipeline, TOP_WORDS_COUNT):
         print("  {:+.2f}  {}".format(weight, word))
 
+    # The test numbers describe this setup. For the saved model we use every
+    # video, because more data makes a better model for the endpoint.
+    print()
+    save_model(train_pipeline(all_texts, all_labels), ml_detector)
+    return metrics
+
+
+def run_embed(train_texts, train_labels, test_texts, test_labels):
+    """Train/evaluate embedding + LR, then train on all videos and save. Returns the test metrics."""
+    print()
+    print("Embedding", len(train_texts) + len(test_texts), "texts with", embed_detector.EMBEDDING_MODEL_NAME)
+    print("(the first run downloads the model, ~0.5 GB)")
+    # Encoding is the slow part, so every text is embedded only once. The
+    # final model reuses the same vectors: train + test together = all videos.
+    train_embeddings = embed_detector.embed_texts(train_texts)
+    test_embeddings = embed_detector.embed_texts(test_texts)
+
+    classifier = train_embed_classifier(train_embeddings, train_labels)
+    metrics = snippet_metrics(test_labels, classifier.predict(test_embeddings))
+
+    # numpy.concatenate glues the two arrays together row by row.
+    all_embeddings = numpy.concatenate([train_embeddings, test_embeddings])
+    all_labels = list(train_labels) + list(test_labels)
+    print()
+    save_model(train_embed_classifier(all_embeddings, all_labels), embed_detector)
+    return metrics
+
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--method", choices=["ml", "embed", "both"], default="both", help="which model(s) to train")
+    arguments = parser.parse_args()
+
     videos = load_videos(VIDEOS_DIR)
     if len(videos) < 2:
         print("Need at least 2 videos in", VIDEOS_DIR, "- run collect_dataset.py first.")
         return
 
+    # One split for both methods, so the comparison is fair.
     train_videos, test_videos = split_videos(videos, TEST_FRACTION, SPLIT_SEED)
     train_texts, train_labels = build_texts_and_labels(train_videos)
-    evaluation_pipeline = train_pipeline(train_texts, train_labels)
-    print_evaluation(train_videos, test_videos, evaluation_pipeline)
-
-    # The numbers above describe this setup. For the saved model we use every
-    # video, because more data makes a better model for the endpoint.
+    test_texts, test_labels = build_texts_and_labels(test_videos)
     all_texts, all_labels = build_texts_and_labels(videos)
-    final_pipeline = train_pipeline(all_texts, all_labels)
-    ml_detector.MODEL_PATH.parent.mkdir(parents=True, exist_ok=True)
-    # Checked before saving: afterwards the file exists in any case.
-    overwrote_existing_model = ml_detector.MODEL_PATH.exists()
-    # joblib saves Python objects (here the whole pipeline) to a file.
-    joblib.dump(final_pipeline, ml_detector.MODEL_PATH)
+    print_split_info(train_videos, test_videos, test_labels)
+
+    metrics_by_method = {}
+    if arguments.method in ("ml", "both"):
+        metrics_by_method["ml"] = run_ml(train_texts, train_labels, test_texts, test_labels, all_texts, all_labels)
+    if arguments.method in ("embed", "both"):
+        metrics_by_method["embed"] = run_embed(train_texts, train_labels, test_texts, test_labels)
+
     print()
-    print("Saved model trained on all", len(videos), "videos to", ml_detector.MODEL_PATH)
-    print_version_reminder(overwrote_existing_model)
+    print("=== Comparison on the same", len(test_videos), "test videos (snippet level) ===")
+    print(format_comparison_table(metrics_by_method))
 
 
-def print_version_reminder(overwrote_existing_model):
-    method_name = ml_detector.METHOD_NAME
-    print()
+def print_version_reminder(detector_module, overwrote_existing_model):
+    method_name = detector_module.METHOD_NAME
+    # __name__ of a module is its file name without ".py", e.g. "ml_detector".
+    module_file = detector_module.__name__ + ".py"
     if overwrote_existing_model:
         print("WARNING: this replaced an existing " + method_name + " model.")
         print("The cache still returns results of the OLD model under '" + method_name + "'.")
     print("If this model is new (more data, other features or parameters), increase")
-    print("DETECTOR_VERSION in ml_detector.py (now " + str(ml_detector.DETECTOR_VERSION) + ") and run train_model.py again.")
-    print("Results of the new version are then cached separately.")
+    print("DETECTOR_VERSION in " + module_file + " (now " + str(detector_module.DETECTOR_VERSION) + ") and train again.")
 
 
 if __name__ == "__main__":

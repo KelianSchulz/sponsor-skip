@@ -7,7 +7,7 @@ import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 1
+DETECTOR_VERSION = 2
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
 
 # All lowercase, because we compare against the lowercased snippet text.
@@ -25,9 +25,20 @@ SPONSOR_KEYWORDS = [
     # German
     "gesponsert",
     "unser sponsor",
+    "sponsor dieses videos",
+    "unterstützt von",
+    "präsentiert von",
+    "werbepartner",
+    "in kooperation mit",
     "rabattcode",
+    "gutscheincode",
+    "mit dem code",
+    # Auto-generated captions write "%" as a word.
+    "prozent rabatt",
     "werbung",
     "link in der beschreibung",
+    "link in der videobeschreibung",
+    "link unten in der beschreibung",
 ]
 
 # A sponsor read is one continuous block, but keywords inside it can be some

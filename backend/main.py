@@ -3,17 +3,19 @@ from typing import Literal
 from fastapi import FastAPI, HTTPException
 
 import cache
+import embed_detector
 import keyword_detector
 import ml_detector
 import transcript
 
 app = FastAPI(title="Sponsor Skip backend")
 
-# Both detector modules offer the same two things: METHOD_NAME and detect_segments().
+# All detector modules offer the same two things: METHOD_NAME and detect_segments().
 # So the endpoint can treat them the same way after picking one.
 DETECTORS = {
     "keyword": keyword_detector,
     "ml": ml_detector,
+    "embed": embed_detector,
 }
 
 
@@ -23,7 +25,7 @@ DETECTORS = {
 # (?method=ml). Literal[...] allows only these values; anything else gets an
 # automatic 422 error. The default keeps the extension working unchanged.
 @app.get("/segments/{video_id}")
-def get_segments(video_id: str, method: Literal["keyword", "ml"] = "keyword"):
+def get_segments(video_id: str, method: Literal["keyword", "ml", "embed"] = "keyword"):
     detector = DETECTORS[method]
     method_name = detector.METHOD_NAME
 
@@ -32,11 +34,12 @@ def get_segments(video_id: str, method: Literal["keyword", "ml"] = "keyword"):
         return build_response(video_id, method_name, cached_segments)
 
     # Checked before fetching the transcript, so no YouTube request is wasted.
-    if detector is ml_detector and not ml_detector.model_is_available():
-        raise HTTPException(status_code=503, detail="ML model not trained yet: run train_model.py")
+    # Every detector except the keyword baseline needs a trained model file.
+    if detector is not keyword_detector and not detector.model_is_available():
+        raise HTTPException(status_code=503, detail="Model for '" + method + "' not trained yet: run train_model.py")
 
     try:
-        snippets = transcript.fetch_transcript(video_id)
+        fetched = transcript.fetch_transcript(video_id)
     except transcript.TranscriptUnavailableError as error:
         # Not cached on purpose: a transcript may become available later.
         raise HTTPException(status_code=404, detail="No transcript available: " + str(error))
@@ -44,7 +47,9 @@ def get_segments(video_id: str, method: Literal["keyword", "ml"] = "keyword"):
         # 503 = "temporarily unavailable". Not cached: the block usually ends after a while.
         raise HTTPException(status_code=503, detail="YouTube is blocking transcript requests, try again later")
 
-    segments = detector.detect_segments(snippets)
+    # fetched["language"] is not needed here: keyword covers both languages,
+    # and embed works across languages by design.
+    segments = detector.detect_segments(fetched["snippets"])
     # An empty list is cached too: "no sponsor found" is a real result.
     cache.save_segments(video_id, method_name, segments)
     return build_response(video_id, method_name, segments)

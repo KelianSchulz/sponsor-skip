@@ -84,18 +84,6 @@ def detect_segments(snippets):
     texts = build_snippet_texts(snippets)
     # predict_proba returns one row per text: [probability "no sponsor", probability "sponsor"].
     probabilities = model.predict_proba(texts)
-
-    sponsor_snippets = []
-    for index in range(len(snippets)):
-        if probabilities[index][1] >= SPONSOR_THRESHOLD:
-            sponsor_snippets.append(snippets[index])
-
-    clusters = segment_merging.group_snippets_into_clusters(sponsor_snippets, MAX_GAP_SECONDS)
-
-    segments = []
-    for cluster in clusters:
-        segment = segment_merging.cluster_to_segment(cluster)
-        if segment["end"] - segment["start"] < MIN_SEGMENT_SECONDS:
-            continue
-        segments.append(segment)
-    return segments
+    return segment_merging.segments_from_probabilities(
+        snippets, probabilities, SPONSOR_THRESHOLD, MAX_GAP_SECONDS, MIN_SEGMENT_SECONDS
+    )

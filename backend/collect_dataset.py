@@ -338,7 +338,7 @@ def collect(target_count, seed, delay_seconds):
             # Pause before every YouTube request: too many in a row get the IP blocked.
             time.sleep(delay_seconds)
             try:
-                snippets = transcript.fetch_transcript(video_id, languages=ENGLISH_LANGUAGES)
+                fetched = transcript.fetch_transcript(video_id, languages=ENGLISH_LANGUAGES)
             except transcript.TranscriptBlockedError:
                 # Continuing would only make the block longer. Saved videos are kept.
                 print("YouTube is blocking requests from this IP. Stopping; try again later.")
@@ -351,7 +351,7 @@ def collect(target_count, seed, delay_seconds):
                 skipped_ids.add(video_id)
                 continue
 
-            labelled_snippets = label_snippets(snippets, sponsor_segments)
+            labelled_snippets = label_snippets(fetched["snippets"], sponsor_segments)
             save_video(video_id, sponsor_segments, labelled_snippets)
             done_ids.add(video_id)
             print("  saved", video_id, "(" + str(len(done_ids)) + "/" + str(target_count) + ")")
