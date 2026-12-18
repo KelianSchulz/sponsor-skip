@@ -123,7 +123,7 @@ cp .env.example .env                              # optional: add a YouTube Data
 .venv/bin/python collect_dataset.py --count 150 --delay 10
 .venv/bin/python train_model.py                   # calibrates and compares ml and embed, writes nothing
 .venv/bin/python train_model.py --method embed    # only one of them
-.venv/bin/python train_model.py --save            # same, and saves the embed model to models/embed-vN.joblib
+.venv/bin/python train_model.py --save            # same, and saves the embed model (incl. German threshold from data/eval/de_calib) to models/embed-vN.joblib
 .venv/bin/python evaluate.py --english-test-split # segment-level evaluation, see Evaluation (v3)
 ```
 
@@ -182,9 +182,9 @@ never used for this choice, otherwise the test numbers would be too optimistic.
 - `ml`: the calibrated threshold is only measured. The endpoint keeps using `ml-v3` with 0.5; changing that would need
   a new version `ml-v4`, because the cache still holds `ml-v3` results.
 - That threshold is calibrated on **English** validation videos. German gets its own `embed` threshold, **0.75**,
-  chosen with the same rule on the 10 German calibration videos in `data/eval/de_calib/` (currently by
-  `calibrate_language.py`).
-  It is stored in the same model file (`embed-v3`); the classifier itself is unchanged. The detector picks the
+  chosen with the same rule on the 10 German calibration videos in `data/eval/de_calib/` for exactly the final
+  classifier (`train_model.py --save` does this step too). It is stored in the same model file (`embed-v3`) as
+  `thresholds_by_language`; the classifier itself is unchanged. The detector picks the
   threshold by the transcript language. See [Evaluation (v3)](#evaluation-v3) for why.
 
 Why not an LLM (the original plan): these models are fast, free and run offline, and the TF-IDF model can be read
