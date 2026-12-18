@@ -99,3 +99,10 @@
     transition: none;
   }
 }
+
+/* Hide YouTube's caption overlay while we briefly trigger captions to capture the pot-signed timedtext response. */
+#movie_player.sponsor-skip-hide-captions .ytp-caption-window-container {
+  opacity: 0 !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+}
