@@ -125,14 +125,22 @@ def test_no_api_key_gives_none(tmp_path, monkeypatch):
     assert collect_dataset.get_youtube_api_key() is None
 
 
-def test_classify_language():
-    assert collect_dataset.classify_language("en") == "english"
-    assert collect_dataset.classify_language("en-US") == "english"
-    assert collect_dataset.classify_language("en-GB") == "english"
-    assert collect_dataset.classify_language("de") == "other"
-    assert collect_dataset.classify_language("es") == "other"
-    assert collect_dataset.classify_language(None) == "unknown"
-    assert collect_dataset.classify_language("") == "unknown"
+def test_classify_language_for_english():
+    assert collect_dataset.classify_language("en", "en") == "match"
+    assert collect_dataset.classify_language("en-US", "en") == "match"
+    assert collect_dataset.classify_language("en-GB", "en") == "match"
+    assert collect_dataset.classify_language("de", "en") == "other"
+    assert collect_dataset.classify_language("es", "en") == "other"
+    assert collect_dataset.classify_language(None, "en") == "unknown"
+    assert collect_dataset.classify_language("", "en") == "unknown"
+
+
+def test_classify_language_for_german():
+    assert collect_dataset.classify_language("de", "de") == "match"
+    assert collect_dataset.classify_language("de-AT", "de") == "match"
+    assert collect_dataset.classify_language("en", "de") == "other"
+    # Must not match just because the code starts with the same letter.
+    assert collect_dataset.classify_language("da", "de") == "other"
 
 
 def test_split_into_batches():
@@ -146,30 +154,95 @@ def test_split_into_batches():
     assert collect_dataset.split_into_batches([], 50) == []
 
 
+def fake_fetch_video_languages_mixed(video_ids, api_key):
+    # "gone" is missing on purpose, like a deleted or private video.
+    return {"english": "en-US", "silent": None, "german": "de"}
+
+
 def test_filter_by_language_keeps_english_and_unknown(monkeypatch):
-    def fake_fetch_video_languages(video_ids, api_key):
-        # "gone" is missing on purpose, like a deleted or private video.
-        return {"english": "en-US", "silent": None, "german": "de"}
+    monkeypatch.setattr(collect_dataset, "fetch_video_languages", fake_fetch_video_languages_mixed)
 
-    monkeypatch.setattr(collect_dataset, "fetch_video_languages", fake_fetch_video_languages)
-
-    kept, skipped, counts = collect_dataset.filter_by_language(["english", "silent", "german", "gone"], "key")
+    kept, skipped, counts = collect_dataset.filter_by_language(["english", "silent", "german", "gone"], "key", "en")
 
     assert kept == ["english", "silent"]
     assert skipped == [("german", "other:de"), ("gone", "not-found")]
-    assert counts == {"english": 1, "unknown": 1, "other": 1, "not found": 1}
+    assert counts == {"match": 1, "unknown": 1, "other": 1, "not found": 1}
 
 
-def test_read_skipped_ids_accepts_lines_with_and_without_reason(tmp_path):
+def test_filter_by_language_for_german_drops_unknown_without_remembering(monkeypatch):
+    monkeypatch.setattr(collect_dataset, "fetch_video_languages", fake_fetch_video_languages_mixed)
+
+    kept, skipped, counts = collect_dataset.filter_by_language(["english", "silent", "german", "gone"], "key", "de")
+
+    assert kept == ["german"]
+    # "silent" is neither kept nor in the skip list: the next run checks it again.
+    assert skipped == [("english", "other:en-US"), ("gone", "not-found")]
+    assert counts == {"match": 1, "unknown": 1, "other": 1, "not found": 1}
+
+
+SKIP_FILE_LINES = (
+    "bare\n"  # format from before reasons existed (English runs)
+    "gone not-found\n"
+    "german other:de\n"
+    "french other:fr\n"
+    "\n"
+    "oldtranscript transcript:NoTranscriptFound\n"  # format without language (English runs)
+    "noen transcript-en:NoTranscriptFound\n"
+    "node transcript-de:NoTranscriptFound\n"
+)
+
+
+def test_read_skipped_ids_for_english(tmp_path):
     skip_file = tmp_path / "skipped.txt"
-    # "old1" is the format from before reasons existed and must stay valid.
-    skip_file.write_text("old1\nnew1 other:de\n\nnew2 transcript:NoTranscriptFound\n")
+    skip_file.write_text(SKIP_FILE_LINES)
 
-    assert collect_dataset.read_skipped_ids(skip_file) == {"old1", "new1", "new2"}
+    assert collect_dataset.read_skipped_ids(skip_file, "en") == {
+        "bare", "gone", "german", "french", "oldtranscript", "noen",
+    }
+
+
+def test_read_skipped_ids_for_german_brings_back_german_and_old_english_skips(tmp_path):
+    skip_file = tmp_path / "skipped.txt"
+    skip_file.write_text(SKIP_FILE_LINES)
+
+    # Candidates again: "german" (other:de), "bare", "oldtranscript" and "noen"
+    # (they only had no ENGLISH transcript).
+    assert collect_dataset.read_skipped_ids(skip_file, "de") == {"gone", "french", "node"}
+
+
+def test_read_skipped_ids_one_applying_line_is_enough(tmp_path):
+    skip_file = tmp_path / "skipped.txt"
+    # First rejected by an English run, then by a German run.
+    skip_file.write_text("abc other:de\nabc transcript-de:NoTranscriptFound\n")
+
+    assert collect_dataset.read_skipped_ids(skip_file, "de") == {"abc"}
 
 
 def test_read_skipped_ids_missing_file_gives_empty_set(tmp_path):
-    assert collect_dataset.read_skipped_ids(tmp_path / "missing.txt") == set()
+    assert collect_dataset.read_skipped_ids(tmp_path / "missing.txt", "en") == set()
+
+
+def test_all_saved_ids_cover_training_and_every_eval_folder(tmp_path, monkeypatch):
+    videos_dir = tmp_path / "videos"
+    eval_dir = tmp_path / "eval"
+    for folder in [videos_dir, eval_dir / "en", eval_dir / "de"]:
+        folder.mkdir(parents=True)
+    (videos_dir / "train1.json").write_text("{}")
+    (eval_dir / "en" / "evalen.json").write_text("{}")
+    (eval_dir / "de" / "evalde.json").write_text("{}")
+    monkeypatch.setattr(collect_dataset, "VIDEOS_DIR", videos_dir)
+    monkeypatch.setattr(collect_dataset, "EVAL_DIR", eval_dir)
+
+    assert collect_dataset.all_saved_video_ids() == {"train1", "evalen", "evalde"}
+
+
+def test_video_ids_file_stays_in_place_for_training_and_moves_for_eval(tmp_path, monkeypatch):
+    videos_dir = tmp_path / "videos"
+    monkeypatch.setattr(collect_dataset, "VIDEOS_DIR", videos_dir)
+    monkeypatch.setattr(collect_dataset, "VIDEO_IDS_FILE", tmp_path / "video_ids.txt")
+
+    assert collect_dataset.video_ids_file_for(videos_dir) == tmp_path / "video_ids.txt"
+    assert collect_dataset.video_ids_file_for(tmp_path / "eval" / "de") == tmp_path / "eval" / "de" / "video_ids.txt"
 
 
 def test_remember_skipped_video_appends_id_and_reason(tmp_path, monkeypatch):
@@ -197,7 +270,69 @@ def test_filter_by_language_asks_in_batches_of_50(monkeypatch):
     for number in range(120):
         video_ids.append("video" + str(number))
 
-    kept, skipped, counts = collect_dataset.filter_by_language(video_ids, "key")
+    kept, skipped, counts = collect_dataset.filter_by_language(video_ids, "key", "en")
 
     assert calls == [50, 50, 20]
     assert len(kept) == 120
+
+
+def make_video_files(folder, video_ids):
+    folder.mkdir(parents=True, exist_ok=True)
+    for video_id in video_ids:
+        (folder / (video_id + ".json")).write_text("{}")
+
+
+def use_tmp_data_folders(tmp_path, monkeypatch):
+    videos_dir = tmp_path / "videos"
+    eval_dir = tmp_path / "eval"
+    monkeypatch.setattr(collect_dataset, "VIDEOS_DIR", videos_dir)
+    monkeypatch.setattr(collect_dataset, "EVAL_DIR", eval_dir)
+    return videos_dir, eval_dir
+
+
+def test_no_videos_in_several_folders_gives_empty_list(tmp_path, monkeypatch):
+    videos_dir, eval_dir = use_tmp_data_folders(tmp_path, monkeypatch)
+    make_video_files(videos_dir, ["train1", "train2"])
+    make_video_files(eval_dir / "de", ["de1"])
+    make_video_files(eval_dir / "de_calib", ["calib1"])
+
+    assert collect_dataset.find_videos_in_several_folders() == []
+
+
+def test_video_in_training_and_eval_folder_is_reported(tmp_path, monkeypatch):
+    videos_dir, eval_dir = use_tmp_data_folders(tmp_path, monkeypatch)
+    make_video_files(videos_dir, ["train1", "shared"])
+    make_video_files(eval_dir / "de", ["de1", "shared"])
+
+    assert collect_dataset.find_videos_in_several_folders() == [("shared", ["videos", "eval/de"])]
+
+
+def test_video_in_two_eval_folders_is_reported(tmp_path, monkeypatch):
+    videos_dir, eval_dir = use_tmp_data_folders(tmp_path, monkeypatch)
+    make_video_files(videos_dir, ["train1"])
+    make_video_files(eval_dir / "de", ["de1", "shared"])
+    make_video_files(eval_dir / "de_calib", ["calib1", "shared"])
+
+    assert collect_dataset.find_videos_in_several_folders() == [("shared", ["eval/de", "eval/de_calib"])]
+
+
+def test_missing_folders_give_empty_list(tmp_path, monkeypatch):
+    use_tmp_data_folders(tmp_path, monkeypatch)
+
+    assert collect_dataset.find_videos_in_several_folders() == []
+
+
+def test_collect_stops_before_network_when_folders_overlap(tmp_path, monkeypatch):
+    videos_dir, eval_dir = use_tmp_data_folders(tmp_path, monkeypatch)
+    make_video_files(videos_dir, ["shared"])
+    make_video_files(eval_dir / "de", ["shared"])
+
+    def fail_if_called(hash_prefix):
+        raise AssertionError("collect() must not contact SponsorBlock when folders overlap")
+
+    monkeypatch.setattr(collect_dataset, "fetch_sponsorblock_videos", fail_if_called)
+
+    collect_dataset.collect(5, 42, 0, "en", eval_dir / "en")
+
+    # Stopped before creating the output folder.
+    assert not (eval_dir / "en").exists()
