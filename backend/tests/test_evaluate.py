@@ -221,6 +221,39 @@ def test_summarize_mean_overshoot_seconds():
 
     summary = evaluate.summarize([v1, v2, v3])
     assert summary["mean_overshoot_seconds"] == pytest.approx(5.0)
+    assert summary["p90_overshoot_seconds"] == pytest.approx(9.0)
+    assert summary["max_overshoot_seconds"] == pytest.approx(10.0)
+    assert summary["videos_overshoot_over_10s"] == 0
+
+
+def test_summarize_overshoot_p90_max_and_videos_over_10s():
+    # Video 1 has two segments: 12 s and 18 s overshoot -> counts once in videos_overshoot_over_10s.
+    v1 = evaluate.evaluate_video(
+        [segment(10, 62), segment(100, 168)],
+        [segment(15, 50), segment(100, 150)],
+    )
+    # Video 2 has 0 s overshoot; Video 3 has 4 s overshoot; Video 4 has 10.5 s overshoot.
+    v2 = evaluate.evaluate_video([segment(10, 45)], [segment(10, 50)])
+    v3 = evaluate.evaluate_video([segment(10, 54)], [segment(10, 50)])
+    v4 = evaluate.evaluate_video([segment(10, 60.5)], [segment(10, 50)])
+
+    summary = evaluate.summarize([v1, v2, v3, v4])
+    # Sorted overshoots: [0.0, 4.0, 10.5, 12.0, 18.0] -> p90 at index 0.9 * 4 = 3.6 -> 12 + 0.6 * 6 = 15.6.
+    assert summary["p90_overshoot_seconds"] == pytest.approx(15.6)
+    assert summary["max_overshoot_seconds"] == pytest.approx(18.0)
+    assert summary["videos_overshoot_over_10s"] == 2
+
+    table = evaluate.format_summary_table([("de", "keyword", summary)])
+    header = table.splitlines()[0]
+    assert "Overshoot p90 (s)" in header
+    assert "Overshoot max (s)" in header
+    assert "Videos > 10s overshoot" in header
+    assert "| 15.60 | 18.00 | 2 |" in table.splitlines()[2]
+
+
+def test_percentile_value_handles_empty_and_single():
+    assert evaluate.percentile_value([], 90) is None
+    assert evaluate.percentile_value([7.5], 90) == pytest.approx(7.5)
 
 
 # --- run_detector ---
