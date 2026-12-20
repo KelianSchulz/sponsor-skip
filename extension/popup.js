@@ -1,3 +1,11 @@
+function isGermanBrowserUi() {
+  return (
+    typeof navigator !== "undefined" &&
+    typeof navigator.language === "string" &&
+    navigator.language.toLowerCase().startsWith("de")
+  );
+}
+
 function formatTime(totalSeconds) {
   const secs = Math.max(0, Math.floor(totalSeconds));
   const hours = Math.floor(secs / 3600);
@@ -126,7 +134,16 @@ async function refreshPopup() {
   }
 
   if (response.status === "no_captions") {
-    statusBox.textContent = "No captions available for this video.";
+    statusBox.textContent = isGermanBrowserUi()
+      ? "Keine Untertitel – keine Erkennung möglich"
+      : "No captions — detection not possible.";
+    list.innerHTML = "";
+    badge.hidden = true;
+    return;
+  }
+
+  if (response.status === "de_unsupported") {
+    statusBox.textContent = "Deutsch: noch nicht unterstützt";
     list.innerHTML = "";
     badge.hidden = true;
     return;

@@ -59,6 +59,19 @@ test("selectCaptionTrack skips auto-translated tracks when non-translated exists
   assert.equal(selected.languageCode, "de");
 });
 
+test("selectCaptionTrack prefers manual track matching ASR spoken language over translated manual English", function () {
+  // Mirrors OouRau_BQGo (German video with manual .de, ASR a.de, and translated manual .en).
+  const tracks = [
+    { languageCode: "de", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de" },
+    { languageCode: "de", kind: "asr", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de&kind=asr" },
+    { languageCode: "en", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=en" },
+  ];
+
+  const selected = selectCaptionTrack(tracks);
+  assert.equal(selected.languageCode, "de");
+  assert.equal(selected.kind, undefined);
+});
+
 test("selectCaptionTrack returns null when no usable tracks exist", function () {
   assert.equal(selectCaptionTrack([]), null);
   assert.equal(selectCaptionTrack(null), null);

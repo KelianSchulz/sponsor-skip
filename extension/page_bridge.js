@@ -146,6 +146,61 @@
     return null;
   }
 
+  // Chooses the best track from an InnerTube ANDROID /player captionTracks array
+  // matching the track that content.js selected via selectCaptionTrack().
+  function pickAndroidCaptionTrack(captionTracks, requestedTrack) {
+    if (!Array.isArray(captionTracks) || captionTracks.length === 0) {
+      return null;
+    }
+    const usableTracks = [];
+    for (const track of captionTracks) {
+      if (
+        track &&
+        typeof track.baseUrl === "string" &&
+        track.baseUrl.length > 0 &&
+        typeof track.languageCode === "string"
+      ) {
+        usableTracks.push(track);
+      }
+    }
+    if (usableTracks.length === 0) {
+      return null;
+    }
+
+    const reqLang = requestedTrack ? shortLanguageCode(requestedTrack.languageCode) : "";
+    const reqKind = requestedTrack && requestedTrack.kind ? requestedTrack.kind : "";
+
+    if (reqLang) {
+      // 1. Exact language + kind match (e.g. en + asr, or de + "").
+      for (const track of usableTracks) {
+        const trackKind = track.kind || "";
+        if (shortLanguageCode(track.languageCode) === reqLang && trackKind === reqKind) {
+          return track;
+        }
+      }
+      // 2. Same language, prefer manual over ASR.
+      for (const track of usableTracks) {
+        if (shortLanguageCode(track.languageCode) === reqLang && track.kind !== "asr") {
+          return track;
+        }
+      }
+      // 3. Same language, any kind.
+      for (const track of usableTracks) {
+        if (shortLanguageCode(track.languageCode) === reqLang) {
+          return track;
+        }
+      }
+    }
+
+    // 4. First non-translated track.
+    for (const track of usableTracks) {
+      if (track.baseUrl.indexOf("tlang=") === -1) {
+        return track;
+      }
+    }
+    return usableTracks[0];
+  }
+
   // Only under Node: no window there. (Checking window first means a stray global
   // named "module" on youtube.com can never switch the bridge off.)
   if (typeof window === "undefined" && typeof module !== "undefined" && module.exports) {
@@ -156,6 +211,7 @@
       snapshotCaptionStorage: snapshotCaptionStorage,
       restoreCaptionStorage: restoreCaptionStorage,
       findTranscriptParams: findTranscriptParams,
+      pickAndroidCaptionTrack: pickAndroidCaptionTrack,
     };
     return;
   }
@@ -376,6 +432,98 @@
     }
   }
 
+  // ---------- Option 2b: InnerTube ANDROID /youtubei/v1/player (same path as youtube-transcript-api) ----------
+  // Why: YouTube's WEB player omits some variant=gemini ASR tracks from movie_player's
+  // tracklist, blocks caption switches during pre-roll ads, and returns 0-byte bodies for
+  // exp=xpe timedtext in unauthenticated profiles. The ANDROID player endpoint returns
+  // captionTracks without exp=xpe on the same youtube.com origin without touching CC UI.
+  const ANDROID_INNERTUBE_CLIENT = {
+    clientName: "ANDROID",
+    clientVersion: "20.10.38",
+  };
+
+  async function fetchAndroidPlayerTracks(videoId) {
+    const apiKey = getYtcfgValue("INNERTUBE_API_KEY");
+    if (!apiKey) {
+      return { tracks: [], status: 0 };
+    }
+    try {
+      const response = await fetch("/youtubei/v1/player?prettyPrint=false&key=" + encodeURIComponent(apiKey), {
+        method: "POST",
+        credentials: "omit",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          context: { client: ANDROID_INNERTUBE_CLIENT },
+          videoId: videoId,
+        }),
+      });
+      if (!response.ok) {
+        return { tracks: [], status: response.status };
+      }
+      const data = await response.json();
+      return { tracks: extractCaptionTracks(data), status: response.status };
+    } catch (error) {
+      return { tracks: [], status: 0 };
+    }
+  }
+
+  async function fetchFromAndroidPlayer(videoId, requestedTrack) {
+    const playerResult = await fetchAndroidPlayerTracks(videoId);
+    const chosenTrack = pickAndroidCaptionTrack(playerResult.tracks, requestedTrack);
+    if (chosenTrack === null) {
+      return { ok: false, status: playerResult.status };
+    }
+    try {
+      const response = await fetch(chosenTrack.baseUrl, { credentials: "omit" });
+      if (!response.ok) {
+        return { ok: false, status: response.status };
+      }
+      const payload = await response.text();
+      if (typeof payload !== "string" || payload.trim() === "") {
+        return { ok: false, status: response.status };
+      }
+      return {
+        ok: true,
+        entry: {
+          language: shortLanguageCode(chosenTrack.languageCode),
+          payload: payload,
+          isAutoTranslated: false,
+        },
+      };
+    } catch (error) {
+      return { ok: false, status: 0 };
+    }
+  }
+
+  function shouldPreferAndroidFetch(player, track) {
+    if (!player) {
+      return true;
+    }
+    if (player.classList && player.classList.contains("ad-showing")) {
+      return true;
+    }
+    if (track && track.kind === "asr" && typeof player.getOption === "function") {
+      try {
+        const tracklist = player.getOption("captions", "tracklist");
+        if (Array.isArray(tracklist)) {
+          let hasAsr = false;
+          for (const item of tracklist) {
+            if (item && item.kind === "asr") {
+              hasAsr = true;
+              break;
+            }
+          }
+          if (!hasAsr) {
+            return true;
+          }
+        }
+      } catch (error) {
+        // Ignore player option errors and fall through to normal path.
+      }
+    }
+    return false;
+  }
+
   // ---------- Option 3: youtubei get_transcript (same request as the "Show transcript" panel) ----------
 
   function getYtcfgValue(key) {
@@ -418,13 +566,45 @@
   // ---------- Message handling ----------
 
   async function handleGetTranscript(requestId, videoId, track) {
-    const fromPlayer = await captureFromPlayer(videoId, track);
-    let result = fromPlayer;
+    const player = getPlayer();
+    const requestedLang = track ? shortLanguageCode(track.languageCode) : "";
+    const cached = capturedTranscripts.get(videoId);
+
+    let result = null;
     let source = "timedtext";
-    if (!fromPlayer.ok) {
+    let timedtextStatus = 0;
+
+    if (cached && (isSubtitlesOn(player) || !requestedLang || cached.language === requestedLang)) {
+      result = { ok: true, entry: cached };
+      timedtextStatus = 200;
+    } else if (shouldPreferAndroidFetch(player, track)) {
+      result = await fetchFromAndroidPlayer(videoId, track);
+      source = "innertube_android";
+      if (!result.ok) {
+        const fromPlayer = await captureFromPlayer(videoId, track);
+        timedtextStatus = fromPlayer.ok ? 200 : fromPlayer.status;
+        if (fromPlayer.ok) {
+          result = fromPlayer;
+          source = "timedtext";
+        }
+      }
+    } else {
+      const fromPlayer = await captureFromPlayer(videoId, track);
+      timedtextStatus = fromPlayer.ok ? 200 : fromPlayer.status;
+      if (fromPlayer.ok) {
+        result = fromPlayer;
+        source = "timedtext";
+      } else {
+        result = await fetchFromAndroidPlayer(videoId, track);
+        source = "innertube_android";
+      }
+    }
+
+    if (!result || !result.ok) {
       result = await fetchGetTranscript(videoId);
       source = "get_transcript";
     }
+
     window.postMessage(
       {
         type: TRANSCRIPT_RESPONSE_TYPE,
@@ -432,7 +612,7 @@
         videoId: videoId,
         ok: result.ok,
         source: source,
-        timedtextStatus: fromPlayer.ok ? 200 : fromPlayer.status,
+        timedtextStatus: timedtextStatus,
         status: result.ok ? 200 : result.status,
         language: result.ok ? result.entry.language : "",
         payload: result.ok ? result.entry.payload : "",
@@ -443,13 +623,22 @@
 
   async function handleGetCaptionTracks(requestId, videoId) {
     const playerResponse = await waitForPlayerResponse(videoId);
+    let tracks = extractCaptionTracks(playerResponse);
+    let ok = playerResponse !== null;
+    if (tracks.length === 0) {
+      const androidResult = await fetchAndroidPlayerTracks(videoId);
+      if (androidResult.tracks.length > 0) {
+        tracks = androidResult.tracks;
+        ok = true;
+      }
+    }
     window.postMessage(
       {
         type: TRACKS_RESPONSE_TYPE,
         requestId: requestId,
         videoId: videoId,
-        ok: playerResponse !== null,
-        tracks: extractCaptionTracks(playerResponse),
+        ok: ok,
+        tracks: tracks,
       },
       "*"
     );

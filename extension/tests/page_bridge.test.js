@@ -8,6 +8,7 @@ const {
   snapshotCaptionStorage,
   restoreCaptionStorage,
   findTranscriptParams,
+  pickAndroidCaptionTrack,
 } = require("../page_bridge.js");
 
 // Minimal stand-in for window.localStorage (same methods page_bridge.js uses).
@@ -107,4 +108,31 @@ test("findTranscriptParams only returns params of the requested video", function
   assert.equal(findTranscriptParams(watchResponse, "other"), null);
   assert.equal(findTranscriptParams({ currentVideoEndpoint: { watchEndpoint: { videoId: "abc" } } }, "abc"), null);
   assert.equal(findTranscriptParams(null, "abc"), null);
+});
+
+test("pickAndroidCaptionTrack matches requested language and kind, falling back sensibly", function () {
+  const tracks = [
+    { languageCode: "en", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=en" },
+    { languageCode: "de", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de" },
+    { languageCode: "de", kind: "asr", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de&kind=asr" },
+  ];
+
+  const deManual = pickAndroidCaptionTrack(tracks, { languageCode: "de", kind: "" });
+  assert.equal(deManual.languageCode, "de");
+  assert.equal(deManual.kind, undefined);
+
+  const deAsr = pickAndroidCaptionTrack(tracks, { languageCode: "de", kind: "asr" });
+  assert.equal(deAsr.languageCode, "de");
+  assert.equal(deAsr.kind, "asr");
+
+  // Single English ASR track (like ou2hxM9-zIE):
+  const asrOnly = [{ languageCode: "en", kind: "asr", baseUrl: "https://www.youtube.com/api/timedtext?v=2&lang=en&kind=asr" }];
+  const pickedAsr = pickAndroidCaptionTrack(asrOnly, { languageCode: "en", kind: "asr" });
+  assert.equal(pickedAsr.languageCode, "en");
+  assert.equal(pickedAsr.kind, "asr");
+
+  // Unknown requested language falls back to first non-translated track:
+  const fallback = pickAndroidCaptionTrack(tracks, { languageCode: "fr", kind: "" });
+  assert.equal(fallback.languageCode, "en");
+  assert.equal(pickAndroidCaptionTrack([], { languageCode: "en", kind: "" }), null);
 });
