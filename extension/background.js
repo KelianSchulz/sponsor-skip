@@ -7,11 +7,12 @@ const BACKEND_URL = "http://localhost:8000";
 const DETECTION_METHOD = "auto";
 // Set to true in the dev build to use the local FastAPI backend first and fall
 // back to in-browser detection; the store build sets this to false.
-const USE_LOCAL_BACKEND = false;
+const USE_LOCAL_BACKEND = true;
 const CACHE_PREFIX = "segcache:";
 const MAX_CACHED_VIDEOS = 200;
 
 let mlModelPromise = null;
+const tabStatusById = new Map();
 
 async function getMlModel() {
   if (mlModelPromise === null) {
@@ -128,6 +129,42 @@ async function postTranscriptToBackend(videoId, language, snippets) {
 }
 
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
+  if (message.type === "setTabStatus" && sender.tab && sender.tab.id !== undefined) {
+    tabStatusById.set(sender.tab.id, {
+      videoId: message.videoId || null,
+      status: message.status,
+      method: message.method || null,
+      segments: Array.isArray(message.segments) ? message.segments : [],
+    });
+    sendResponse({ ok: true });
+    return false;
+  }
+
+  if (message.type === "getPopupState") {
+    const tabState = tabStatusById.get(message.tabId);
+    if (tabState && tabState.videoId === message.videoId) {
+      sendResponse({
+        ok: true,
+        status: tabState.status,
+        method: tabState.method,
+        segments: tabState.segments,
+      });
+      return false;
+    }
+    getCachedResult(message.videoId, null)
+      .then(function (cached) {
+        if (cached !== null) {
+          sendResponse({ ok: true, status: "ready", method: cached.method, segments: cached.segments });
+        } else {
+          sendResponse({ ok: true, status: "loading", method: null, segments: [] });
+        }
+      })
+      .catch(function () {
+        sendResponse({ ok: false });
+      });
+    return true;
+  }
+
   if (message.type === "getSegments") {
     if (!USE_LOCAL_BACKEND) {
       getCachedResult(message.videoId, null)

@@ -13,11 +13,55 @@ let currentVideoId = null;
 let currentSegments = [];
 // The segment we are currently inside, so the click knows where to jump.
 let activeSegment = null;
+let extensionEnabled = true;
 
 function getCurrentVideoId() {
+  if (window.location.pathname.startsWith("/shorts/")) {
+    return null;
+  }
   // URLSearchParams parses the "?v=...&t=..." part of the URL for us.
   const params = new URLSearchParams(window.location.search);
   return params.get("v");
+}
+
+function isLiveStream() {
+  const player = document.querySelector("#movie_player");
+  if (!player) {
+    return false;
+  }
+  if (player.classList.contains("ytp-live")) {
+    return true;
+  }
+  const liveBadge = player.querySelector(".ytp-live-badge");
+  return Boolean(liveBadge && !liveBadge.hasAttribute("disabled") && liveBadge.offsetParent !== null);
+}
+
+function reportTabStatus(videoId, status, method, segments) {
+  try {
+    chrome.runtime.sendMessage({
+      type: "setTabStatus",
+      videoId: videoId,
+      status: status,
+      method: method || null,
+      segments: segments || [],
+    });
+  } catch {
+    // Ignore if extension context was invalidated.
+  }
+}
+
+function syncButtonDataset(segments, source) {
+  if (skipButton === null) {
+    return;
+  }
+  if (Array.isArray(segments)) {
+    skipButton.dataset.segments = JSON.stringify(segments);
+  } else {
+    delete skipButton.dataset.segments;
+  }
+  if (source) {
+    skipButton.dataset.transcriptSource = source;
+  }
 }
 
 function showButton(remainingSeconds) {
@@ -245,6 +289,13 @@ async function loadSegments(videoId) {
   currentSegments = [];
   activeSegment = null;
   hideButton();
+  syncButtonDataset([], null);
+  reportTabStatus(videoId, "loading", null, []);
+
+  if (isLiveStream()) {
+    reportTabStatus(videoId, "livestream", null, []);
+    return;
+  }
 
   const browserTranscript = await fetchBrowserTranscript(videoId);
   // The user may have clicked to another video while we were waiting.
@@ -264,9 +315,11 @@ async function loadSegments(videoId) {
     }
     if (postResponse && postResponse.ok) {
       currentSegments = postResponse.segments;
+      syncButtonDataset(currentSegments, browserTranscript.source);
+      reportTabStatus(videoId, "ready", postResponse.method, currentSegments);
       return;
     }
-    console.warn("[Sponsor Skip] POST /segments failed for " + videoId + ", falling back to GET", postResponse);
+    console.warn("[Sponsor Skip] Transcript detection failed for " + videoId + ", falling back to GET", postResponse);
   }
 
   const fallbackResponse = await sendMessageAsync({ type: "getSegments", videoId: videoId });
@@ -274,18 +327,38 @@ async function loadSegments(videoId) {
     return;
   }
   if (!fallbackResponse || !fallbackResponse.ok) {
-    console.warn("[Sponsor Skip] Could not load segments for " + videoId, fallbackResponse);
+    reportTabStatus(videoId, browserTranscript === null ? "no_captions" : "error", null, []);
     return;
   }
   currentSegments = fallbackResponse.segments;
+  syncButtonDataset(currentSegments, browserTranscript ? browserTranscript.source : "backend");
+  reportTabStatus(videoId, "ready", fallbackResponse.method, currentSegments);
 }
 
 function setUp() {
+  if (!extensionEnabled) {
+    currentVideoId = null;
+    currentSegments = [];
+    activeSegment = null;
+    hideButton();
+    return;
+  }
+
+  if (window.location.pathname.startsWith("/shorts/")) {
+    currentVideoId = null;
+    currentSegments = [];
+    activeSegment = null;
+    hideButton();
+    reportTabStatus(null, "shorts", null, []);
+    return;
+  }
+
   const videoId = getCurrentVideoId();
   if (videoId === null) {
     // Not a watch page (e.g. home page or search results).
     currentVideoId = null;
     currentSegments = [];
+    activeSegment = null;
     hideButton();
     return;
   }
@@ -321,7 +394,24 @@ function setUp() {
   videoWithListener = video;
 }
 
+if (chrome.storage && chrome.storage.onChanged) {
+  chrome.storage.onChanged.addListener(function (changes, areaName) {
+    if (areaName === "local" && changes.enabled) {
+      extensionEnabled = changes.enabled.newValue !== false;
+      setUp();
+    }
+  });
+}
+
 // YouTube is a single-page app: clicking a video does not reload the page.
 // "yt-navigate-finish" is YouTube's own event that fires after each navigation.
 document.addEventListener("yt-navigate-finish", setUp);
-setUp();
+
+if (chrome.storage && chrome.storage.local) {
+  chrome.storage.local.get({ enabled: true }, function (stored) {
+    extensionEnabled = stored.enabled !== false;
+    setUp();
+  });
+} else {
+  setUp();
+}
