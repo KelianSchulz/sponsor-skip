@@ -78,12 +78,12 @@ flowchart LR
     CS -->|"transcript"| SW["background.js (Service Worker)"]
     SW --> C{"chrome.storage.local<br/>cache (<=200 videos)"}
     C -->|hit| SW
-    C -->|miss| D["detector.js<br/>en: ml-v5.json (4.6 MB)<br/>other: keyword-v5"]
+    C -->|miss| D["detector.js<br/>en: ml-v6.json (4.6 MB)<br/>other: keyword-v6"]
     D --> C
 ```
 
-- **Transcript interception (`extension/page_bridge.js`, `extension/transcript.js`)**: captures YouTube's own `pot`-signed `/api/timedtext` XHR/fetch response (with `youtubei/v1/get_transcript` fallback), without changing the user's caption settings.
-- **In-browser detection (`extension/detector.js`, `extension/models/ml-v5.json`)**: `keyword-v5` and `ml-v5` (exported via `backend/export_ml_json.py`, pruned at `|coef| >= 0.07` to 4.63 MB) run directly in the service worker with conservative v5 end offsets (`-4 s` for `ml`, `15 s` post-padding for `keyword`). English routes to `ml-v5`; German and other languages route to `keyword-v5`.
+- **Transcript interception (`extension/page_bridge.js`, `extension/transcript.js`)**: captures YouTube's own `pot`-signed `/api/timedtext` XHR/fetch response (with same-origin InnerTube `ANDROID` `/youtubei/v1/player` and `youtubei/v1/get_transcript` fallbacks for `variant=gemini` ASR tracks and pre-roll ad sessions), without changing the user's caption settings. Prefers the manual caption track matching the video's spoken ASR language over translated manual tracks.
+- **In-browser detection (`extension/detector.js`, `extension/models/ml-v6.json`)**: `keyword-v6` and `ml-v6` (exported via `backend/export_ml_json.py`, pruned at `|coef| >= 0.07` to 4.63 MB) run directly in the service worker with conservative `v6` boundaries (role-aware intro/CTA keyword anchors with zero trailing padding after CTAs, `4 s` snippet duration cap, and causal forward-only right-edge trimming for `ml-v6`). English routes to `ml-v6`; German and other languages route to `keyword-v6`. The in-player button displays the remaining seconds to skip (e.g. `Skip sponsor · 59 s`).
 - **Local cache & popup (`extension/background.js`, `extension/popup.html`)**: results are cached in `chrome.storage.local` (up to 200 videos). The popup provides an on/off toggle, detected timestamps for the active video, and data-source attributions.
 - **Two builds (`npm run build:store`)**: `extension/` remains the development build (`USE_LOCAL_BACKEND = true`, `http://localhost:8000/*` host permission). `tools/build_extension.js` outputs `dist/store/` and `dist/sponsor-skip-store.zip` (~1.5 MB) with `USE_LOCAL_BACKEND = false`, zero `localhost` permissions, and minimal permissions (`storage`, `activeTab`, `https://www.youtube.com/*`).
 - **Store submission docs**: listing copy (EN/DE), privacy policy (MD/HTML), pre-filled dashboard answers, and screenshot guide live in `store/`.
@@ -237,4 +237,4 @@ Inspecting the longest false alarms from `embed` on German videos (`data/eval/de
 - **`selfpromo` as negative examples**: include SponsorBlock `selfpromo` segments as explicit negative training examples so `embed` and `ml` learn to distinguish third-party sponsors from channel self-promotion.
 - **Larger, more diverse test sets**: collect larger independent English and German evaluation sets across more channels.
 - **Additional languages**: evaluate and calibrate thresholds for further languages supported by `paraphrase-multilingual-MiniLM-L12-v2`.
-- **In-browser multilingual embeddings**: `embed-v5` uses `paraphrase-multilingual-MiniLM-L12-v2` (~0.5 GB PyTorch / >100 MB quantized ONNX), which is too large to bundle in a Chrome Web Store extension and showed no recall advantage over `keyword-v5` on `de_ext` (`0.22` vs `0.22`), so the Store build uses `keyword-v5` for German and keeps browser-side embeddings as future work.
+- **In-browser multilingual embeddings**: `embed-v6` uses `paraphrase-multilingual-MiniLM-L12-v2` (~0.5 GB PyTorch / >100 MB quantized ONNX), which is too large to bundle in a Chrome Web Store extension and showed no recall advantage over `keyword-v6` on `de_ext` (`0.17` vs `0.17`, with `keyword-v6` hitting `19/64` vs `14/64` at `p90 = 3.01 s` overshoot), so the Store build uses `keyword-v6` for German and keeps browser-side embeddings as future work.

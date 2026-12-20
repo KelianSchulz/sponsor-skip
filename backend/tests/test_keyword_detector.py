@@ -20,36 +20,37 @@ def test_two_close_hits_become_one_segment():
 
     segments = keyword_detector.detect_segments(snippets)
 
-    # First hit (60) minus 5 s padding to end of the last hit (90 + 4) plus 15 s padding.
-    assert segments == [{"start": 55.0, "end": 109.0}]
+    # Intro (60 - 5 = 55) bridged to CTA (90 + 4 = 94) minus 1 s CTA end offset = 93.
+    assert segments == [{"start": 55.0, "end": 93.0}]
 
 
-def test_single_hit_becomes_a_padded_segment():
-    # Since keyword-v4 one hit is enough (MIN_HITS = 1).
+def test_single_cta_hit_extends_backward_without_trailing_overshoot():
     snippets = [
         make_snippet("intro", 0.0),
         make_snippet("check the link in the description", 300.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 295.0, "end": 319.0}]
+    # Standalone CTA sits at the ad end: pad 25 s backward (275), end at 300 + 4 - 1 = 303.
+    assert keyword_detector.detect_segments(snippets) == [{"start": 275.0, "end": 303.0}]
 
 
 def test_padding_does_not_start_before_the_video():
     snippets = [make_snippet("sponsored by Acme", 2.0)]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 0, "end": 21.0}]
+    # Intro-only cluster: start clamped to 0, end at 2 + 4 + 12 = 18.
+    assert keyword_detector.detect_segments(snippets) == [{"start": 0.0, "end": 18.0}]
 
 
 def test_hits_far_apart_are_not_merged():
-    # 486 s apart, far more than MAX_GAP_SECONDS: two separate segments.
+    # 486 s apart, far more than LONG_GAP_TO_CTA_SECONDS: two separate segments.
     snippets = [
         make_snippet("sponsored by Acme", 10.0),
         make_snippet("use code ACME", 500.0),
     ]
 
     assert keyword_detector.detect_segments(snippets) == [
-        {"start": 5.0, "end": 29.0},
-        {"start": 495.0, "end": 519.0},
+        {"start": 5.0, "end": 26.0},
+        {"start": 475.0, "end": 503.0},
     ]
 
 
@@ -65,8 +66,8 @@ def test_two_separate_sponsor_blocks():
     segments = keyword_detector.detect_segments(snippets)
 
     assert segments == [
-        {"start": 5.0, "end": 39.0},
-        {"start": 595.0, "end": 629.0},
+        {"start": 5.0, "end": 23.0},
+        {"start": 595.0, "end": 613.0},
     ]
 
 
@@ -76,7 +77,7 @@ def test_keywords_are_case_insensitive():
         make_snippet("Use Code ACME", 20.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 5.0, "end": 39.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 5.0, "end": 23.0}]
 
 
 def test_empty_transcript():
@@ -91,7 +92,28 @@ def test_german_sponsor_read_is_detected():
         make_snippet("so, zurück zum motor", 120.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 55.0, "end": 89.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 55.0, "end": 73.0}]
+
+
+def test_negations_and_substrings_do_not_trigger():
+    assert not keyword_detector.snippet_contains_keyword("this video is not sponsored by anyone")
+    assert not keyword_detector.snippet_contains_keyword("das ist nicht gesponsert und kein Sponsor")
+    assert not keyword_detector.snippet_contains_keyword("ein Bewerbungsgespräch bei Northvolt")
+    assert not keyword_detector.snippet_contains_keyword("akademischen Discounter der mir")
+
+
+def test_long_duration_cta_is_capped_and_explicit_stop_prevents_merging():
+    snippets = [
+        make_snippet("unser heutiger Sponsor", 66.0, duration=5.0),
+        make_snippet("60 Prozent Rabatt auf incogni.com/ct3003. Werbung Ende.", 118.0, duration=11.0),
+        make_snippet("ein weiteres Wort Werbung im Hauptteil", 130.0, duration=4.0),
+    ]
+
+    # 118 + min(11, 4) - 1 = 121.0; "Werbung Ende" stops merging the hit at 130 s.
+    assert keyword_detector.detect_segments(snippets) == [
+        {"start": 61.0, "end": 121.0},
+        {"start": 125.0, "end": 138.0},
+    ]
 
 
 def test_new_german_phrases_are_keywords():

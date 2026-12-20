@@ -73,7 +73,7 @@ def test_block_of_sponsor_snippets_becomes_one_segment(fake_model):
         ]
     )
 
-    assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 72.0}]
+    assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 74.0}]
 
 
 def test_short_single_hit_is_dropped(fake_model):
@@ -88,7 +88,27 @@ def test_missed_snippet_inside_block_is_bridged(fake_model):
         [("sponsor one", 60.0), ("product talk", 64.0), ("sponsor two", 68.0), ("sponsor three", 72.0)]
     )
 
-    assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 72.0}]
+    assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 74.0}]
+
+
+def test_causal_right_edge_trimming_removes_context_smeared_tail(monkeypatch):
+    monkeypatch.setattr(ml_detector, "_loaded_model", FakeModel())
+    monkeypatch.setattr(ml_detector, "CONTEXT_SNIPPETS", 2)
+    # With CONTEXT_SNIPPETS=2, "normal one" and "normal two" inherit "sponsor" from the left,
+    # but their causal forward-only window has no "sponsor", so right-edge trimming drops both.
+    snippets = make_timed_snippets(
+        [
+            ("sponsor one", 60.0),
+            ("sponsor two", 64.0),
+            ("sponsor three", 68.0),
+            ("sponsor four", 72.0),
+            ("normal one", 76.0),
+            ("normal two", 80.0),
+            ("normal three", 84.0),
+        ]
+    )
+
+    assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 74.0}]
 
 
 def test_no_snippets_gives_no_segments(fake_model):

@@ -22,7 +22,7 @@ import segment_merging
 
 # Own version, independent of ml_detector. Bump it for every newly trained
 # classifier or a different embedding model; cache key and file name follow.
-DETECTOR_VERSION = 5
+DETECTOR_VERSION = 6
 METHOD_NAME = "embed-v" + str(DETECTOR_VERSION)
 
 # Only the small Logistic Regression and its threshold are saved here (and
@@ -39,8 +39,14 @@ EMBEDDING_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12
 # How many texts the model encodes at once. Larger is faster but needs more memory.
 EMBEDDING_BATCH_SIZE = 64
 
-# Pull the detected end back slightly (calibrated on de_calib) to reduce overshoot.
-END_OFFSET_SECONDS = 3
+# Causal right-edge trimming (v6, calibrated on EN validation + de_calib):
+# re-score trailing cluster snippets without backward context.
+RIGHT_LOOKAHEAD_SNIPPETS = 1
+RIGHT_TRIM_THRESHOLD_DELTA = 0.10
+RIGHT_TRIM_MAX_STEPS = 2
+
+# Small conservative offset after causal right-edge trimming and duration capping.
+END_OFFSET_SECONDS = 2
 
 # Both loaded on first use and then kept, like the model in ml_detector.
 _embedding_model = None
@@ -114,12 +120,25 @@ def detect_segments(snippets, language=None):
     texts = ml_detector.build_snippet_texts(snippets)
     embeddings = embed_texts(texts)
     probabilities = model["classifier"].predict_proba(embeddings)
+    threshold = threshold_for_language(model, language)
+    right_trim_threshold = max(0.5, round(threshold - RIGHT_TRIM_THRESHOLD_DELTA, 4))
+    effective_lookahead = min(RIGHT_LOOKAHEAD_SNIPPETS, ml_detector.CONTEXT_SNIPPETS)
+
+    def score_right_edge(snippet_index):
+        right_text = ml_detector.build_causal_right_text(snippets, snippet_index, effective_lookahead)
+        right_embedding = embed_texts([right_text])
+        return model["classifier"].predict_proba(right_embedding)[0][1]
+
     # Own calibrated threshold, but the same gap/length limits as ml (see module docstring).
     return segment_merging.segments_from_probabilities(
         snippets,
         probabilities,
-        threshold_for_language(model, language),
+        threshold,
         ml_detector.MAX_GAP_SECONDS,
         ml_detector.MIN_SEGMENT_SECONDS,
         END_OFFSET_SECONDS,
+        max_snippet_duration=segment_merging.MAX_SNIPPET_DURATION_SECONDS,
+        right_edge_score_fn=score_right_edge,
+        right_trim_threshold=right_trim_threshold,
+        right_trim_max_steps=RIGHT_TRIM_MAX_STEPS,
     )

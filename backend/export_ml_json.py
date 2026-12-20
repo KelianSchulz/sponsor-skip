@@ -12,6 +12,7 @@ import joblib
 import numpy
 
 import ml_detector
+import segment_merging
 
 DEFAULT_MODEL_PATH = ml_detector.MODEL_PATH
 DEFAULT_OUTPUT_PATH = Path(__file__).resolve().parent.parent / "extension" / "models" / (ml_detector.METHOD_NAME + ".json")
@@ -43,6 +44,10 @@ def export_model(model_path, output_path, min_abs_coef=DEFAULT_MIN_ABS_COEF):
         "context_snippets": ml_detector.CONTEXT_SNIPPETS,
         "max_gap_seconds": ml_detector.MAX_GAP_SECONDS,
         "min_segment_seconds": ml_detector.MIN_SEGMENT_SECONDS,
+        "max_snippet_duration": segment_merging.MAX_SNIPPET_DURATION_SECONDS,
+        "right_lookahead_snippets": ml_detector.RIGHT_LOOKAHEAD_SNIPPETS,
+        "right_trim_threshold": ml_detector.RIGHT_TRIM_THRESHOLD,
+        "right_trim_max_steps": ml_detector.RIGHT_TRIM_MAX_STEPS,
         "end_offset_seconds": ml_detector.END_OFFSET_SECONDS,
         "min_abs_coef": min_abs_coef,
         "features": features,

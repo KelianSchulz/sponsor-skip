@@ -16,15 +16,15 @@ const tabStatusById = new Map();
 
 async function getMlModel() {
   if (mlModelPromise === null) {
-    mlModelPromise = fetch(chrome.runtime.getURL("models/ml-v5.json"))
+    mlModelPromise = fetch(chrome.runtime.getURL("models/ml-v6.json"))
       .then(function (response) {
         if (!response.ok) {
-          throw new Error("Failed to load ml-v5.json: " + response.status);
+          throw new Error("Failed to load ml-v6.json: " + response.status);
         }
         return response.json();
       })
       .catch(function (error) {
-        console.warn("[Sponsor Skip] Could not load ml-v5.json, using keyword fallback", error);
+        console.warn("[Sponsor Skip] Could not load ml-v6.json, using keyword fallback", error);
         mlModelPromise = null;
         return null;
       });
@@ -33,7 +33,14 @@ async function getMlModel() {
 }
 
 function expectedLocalMethod(language) {
-  return selectMethodForLanguage(language) === "ml" ? "ml-v5" : KEYWORD_METHOD_NAME;
+  const chosen = selectMethodForLanguage(language);
+  if (chosen === "ml") {
+    return ML_DEFAULT_METHOD_NAME;
+  }
+  if (chosen === "unsupported_de") {
+    return "unsupported_de";
+  }
+  return KEYWORD_METHOD_NAME;
 }
 
 async function getCachedResult(videoId, language) {
@@ -86,6 +93,10 @@ async function setCachedResult(videoId, method, language, segments) {
 }
 
 async function detectLocally(videoId, language, snippets) {
+  if (selectMethodForLanguage(language) === "unsupported_de") {
+    return { method: null, segments: [], cached: false, unsupportedLanguage: "de" };
+  }
+
   const cached = await getCachedResult(videoId, language);
   if (cached !== null) {
     return { method: cached.method, segments: cached.segments, cached: true };
@@ -96,6 +107,9 @@ async function detectLocally(videoId, language, snippets) {
     mlModel = await getMlModel();
   }
   const result = detectSegmentsLocal(snippets, language, mlModel);
+  if (result.unsupportedLanguage) {
+    return { method: null, segments: [], cached: false, unsupportedLanguage: result.unsupportedLanguage };
+  }
   await setCachedResult(videoId, result.method, language, result.segments);
   return { method: result.method, segments: result.segments, cached: false };
 }
@@ -200,7 +214,13 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
 
     handle
       .then(function (res) {
-        sendResponse({ ok: true, method: res.method, segments: res.segments, cached: Boolean(res.cached) });
+        sendResponse({
+          ok: true,
+          method: res.method,
+          segments: res.segments,
+          cached: Boolean(res.cached),
+          unsupportedLanguage: res.unsupportedLanguage || null,
+        });
       })
       .catch(function (error) {
         sendResponse({ ok: false, error: String(error) });

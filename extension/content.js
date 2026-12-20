@@ -69,7 +69,7 @@ function showButton(remainingSeconds) {
     return;
   }
   if (skipDurationLabel !== null) {
-    const nextLabel = Math.max(1, Math.round(remainingSeconds)) + "s";
+    const nextLabel = "· " + Math.max(1, Math.round(remainingSeconds)) + " s";
     if (skipDurationLabel.textContent !== nextLabel) {
       skipDurationLabel.textContent = nextLabel;
     }
@@ -314,6 +314,12 @@ async function loadSegments(videoId) {
       return;
     }
     if (postResponse && postResponse.ok) {
+      if (postResponse.unsupportedLanguage === "de") {
+        currentSegments = [];
+        syncButtonDataset([], browserTranscript.source);
+        reportTabStatus(videoId, "de_unsupported", null, []);
+        return;
+      }
       currentSegments = postResponse.segments;
       syncButtonDataset(currentSegments, browserTranscript.source);
       reportTabStatus(videoId, "ready", postResponse.method, currentSegments);
