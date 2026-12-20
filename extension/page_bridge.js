@@ -437,6 +437,9 @@
   // tracklist, blocks caption switches during pre-roll ads, and returns 0-byte bodies for
   // exp=xpe timedtext in unauthenticated profiles. The ANDROID player endpoint returns
   // captionTracks without exp=xpe on the same youtube.com origin without touching CC UI.
+  // Note: this sends clientName ANDROID, i.e. claims to be YouTube's Android app (the
+  // User-Agent stays Chrome's). Checked 2026-12-20 with Android switched off: the player's
+  // own pot-signed request returned 200 with 0 bytes, so this fallback is still needed.
   const ANDROID_INNERTUBE_CLIENT = {
     clientName: "ANDROID",
     clientVersion: "20.10.38",
