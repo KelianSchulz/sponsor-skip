@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sponsor Skip</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <header class="header">
+    <div class="brand">
+      <img src="icons/icon48.png" alt="" class="logo" width="24" height="24" />
+      <h1>Sponsor Skip</h1>
+    </div>
+    <label class="toggle" title="Enable or disable Sponsor Skip">
+      <input type="checkbox" id="enabled-toggle" checked />
+      <span class="slider"></span>
+    </label>
+  </header>
+
+  <main class="main">
+    <div id="status-box" class="status-box">Loading…</div>
+    <ul id="segments-list" class="segments-list"></ul>
+    <div id="method-badge" class="method-badge" hidden></div>
+  </main>
+
+  <footer class="footer">
+    <p>100% local in your browser — no data leaves your device.</p>
+    <p class="licenses">
+      Trained on <a href="https://sponsor.ajay.app" target="_blank" rel="noopener noreferrer">SponsorBlock</a> (CC BY-NC-SA 4.0) &amp;
+      <a href="https://huggingface.co/datasets/ScriptSmith/sponsorblock-youtube-metadata-2024" target="_blank" rel="noopener noreferrer">ScriptSmith</a> (CC BY 4.0).
+    </p>
+  </footer>
+
+  <script src="popup.js"></script>
+</body>
+</html>

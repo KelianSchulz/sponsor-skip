@@ -4,7 +4,8 @@
   "private": true,
   "description": "Sponsor Skip tooling and tests",
   "scripts": {
-    "test:extension": "node --test extension/tests/"
+    "test:extension": "node --test extension/tests/",
+    "build:store": "node tools/build_extension.js"
   },
   "devDependencies": {
     "playwright": "^1.52.0"
