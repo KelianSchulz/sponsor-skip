@@ -132,6 +132,7 @@ async function testVideo(context, page, video, options) {
     jumpFrom: null,
     jumpTo: null,
     blocked: null,
+    timedtextResponses: [],
     logs: [],
   };
 
@@ -147,6 +148,21 @@ async function testVideo(context, page, video, options) {
     const status = response.status();
     if (url.includes("/api/timedtext")) {
       state.captionStatus = status;
+      // Body size tells "player got captions" apart from YouTube's empty 200 for an
+      // unaccepted pot token. c=WEB + pot = the player's own request; no c/pot = the ANDROID fallback.
+      const params = new URL(url).searchParams;
+      response
+        .body()
+        .then((body) => {
+          state.timedtextResponses.push({
+            v: params.get("v"),
+            c: params.get("c") || "-",
+            pot: params.has("pot"),
+            status: status,
+            bytes: body.length,
+          });
+        })
+        .catch(() => {});
       if (status === 429) {
         state.blocked = `HTTP 429 on timedtext`;
       }
@@ -360,6 +376,7 @@ async function main() {
       results.map((r) => ({
         videoId: r.videoId,
         captions: r.captionsIntercepted ? `${r.captionSource} (${r.captionStatus || "ok"})` : "no",
+        timedtext: r.timedtextResponses.map((t) => `${t.c}${t.pot ? "+pot" : ""}:${t.bytes}B`).join(" ") || "-",
         backend: r.backendMethod,
         segments: r.detectedSegments.length,
         button: r.buttonAppeared ? r.buttonText || true : false,
