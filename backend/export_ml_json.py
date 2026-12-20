@@ -16,7 +16,9 @@ import segment_merging
 
 DEFAULT_MODEL_PATH = ml_detector.MODEL_PATH
 DEFAULT_OUTPUT_PATH = Path(__file__).resolve().parent.parent / "extension" / "models" / (ml_detector.METHOD_NAME + ".json")
-DEFAULT_MIN_ABS_COEF = 0.07
+# ml-v7 is trained on ~4x more snippets than ml-v6 (2306 external videos), so it has
+# 2.4 M instead of 0.6 M terms; 0.33 keeps the browser file under 5 MB (ml-v6 used 0.07).
+DEFAULT_MIN_ABS_COEF = 0.33
 
 
 def export_model(model_path, output_path, min_abs_coef=DEFAULT_MIN_ABS_COEF):
@@ -49,6 +51,7 @@ def export_model(model_path, output_path, min_abs_coef=DEFAULT_MIN_ABS_COEF):
         "right_trim_threshold": ml_detector.RIGHT_TRIM_THRESHOLD,
         "right_trim_max_steps": ml_detector.RIGHT_TRIM_MAX_STEPS,
         "end_offset_seconds": ml_detector.END_OFFSET_SECONDS,
+        "use_anchor_boundaries": ml_detector.USE_ANCHOR_BOUNDARIES,
         "min_abs_coef": min_abs_coef,
         "features": features,
     }

@@ -1,17 +1,24 @@
-"""Rule-based sponsor detection using role-aware sponsor anchors (keyword-v6).
+"""Rule-based sponsor detection using role-aware sponsor anchors (keyword-v7).
 
 Separates intro anchors ("sponsored by"), call-to-action / outro anchors
 ("link in the description", "Rabattcode", ".com/"), and word-boundary weak hits
 so segments never add trailing padding past a CTA end or bridge into real content.
+
+v7: anchors are regular expressions on NORMALIZED text (see normalize_text), and
+each snippet is searched together with the next one, because auto-generated
+captions break phrases across lines ("klickt dafür auf" / "auf den Link in meiner
+Beschreibung"). Browser captions (punctuated, other line breaks) and the training
+data then look the same to the rules.
 """
 
 import re
 
+import caption_text
 import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 6
+DETECTOR_VERSION = 7
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
 
 # Explicit disclaimers ("not sponsored", "nicht gesponsert") must never trigger a hit.
@@ -25,52 +32,48 @@ NEGATION_PHRASES = [
     "keine bezahlte werbung",
 ]
 
-# Phrases that typically open a sponsor read.
-INTRO_KEYWORDS = [
+# Phrases that typically open a sponsor read. Matched on normalized text (lower case,
+# punctuation removed), so "Today's video sponsor, Journey Print." is found as well.
+INTRO_PATTERNS = [
     # English
-    "sponsored by",
-    "sponsor of this video",
-    "today's sponsor",
-    "thanks to our sponsor",
-    "brought to you by",
-    "thank you to",
-    # German
-    "sponsert",
-    "unser sponsor",
-    "unser heutiger sponsor",
-    "sponsor dieses videos",
-    "unterstützt von",
-    "präsentiert von",
-    "werbepartner",
-    "in kooperation mit",
+    r"\bsponsored by\b",
+    r"\bsponsor of (this|today's|the) video\b",
+    r"\btoday's (video )?sponsor\b",
+    r"\bthanks to (our|today's|this video's) sponsor\b",
+    r"\bbrought to you by\b",
+    r"\bthank you to\b",
+    # German ("gesponsert" is in "nicht gesponsert" too, handled by NEGATION_PHRASES)
+    r"sponsert",
+    r"\bunser sponsor\b",
+    r"\bheutigen? sponsor\b",
+    r"\bheutiger sponsor\b",
+    r"\bsponsor (dieses|des|von diesem) videos?\b",
+    r"\bunterstützt von\b",
+    r"\bpräsentiert von\b",
+    r"\bwerbepartner\b",
+    r"\bin kooperation mit\b",
 ]
 
 # Call-to-action and closing phrases that typically sit in the last few seconds of an ad.
-CTA_KEYWORDS = [
+CTA_PATTERNS = [
     # English
-    "promo code",
-    "use code",
-    "use my link",
-    "link in the description",
-    "% off",
-    "percent off",
-    "free trial",
-    ".com/",
-    "for sponsoring",
+    r"\bpromo code\b",
+    r"\buse (my |the |our )?code\b",
+    r"\buse my link\b",
+    r"\blink (is )?(in|down in|below in) (the|my|our) description\b",
+    r"\d ?% off\b",
+    r"\bpercent off\b",
+    r"\bfree trial\b",
+    r"\.com/",
+    r"\bfor sponsoring\b",
     # German
-    "sponsern",
-    "rabattcode",
-    "gutscheincode",
-    "mit dem code",
-    "mit meinem code",
-    "prozent rabatt",
-    "link in der beschreibung",
-    "link ist in der beschreibung",
-    "link findet ihr in der beschreibung",
-    "link in der videobeschreibung",
-    "link unten in der beschreibung",
-    "werbung ende",
-    "end of advertisement",
+    r"\bsponsern\b",
+    r"\b(rabatt|gutschein)code\b",
+    r"\b(mit|nutzt|benutzt|verwendet) (dafür )?(dem|meinem|meinen|unserem|unseren|den) code\b",
+    r"\d ?(%|prozent) rabatt\b",
+    r"\blink (ist |findet ihr |findest du )?(unten |direkt )?in (der|meiner|unserer) (video)?beschreibung\b",
+    r"\bwerbung ende\b",
+    r"\bend of advertisement\b",
 ]
 
 # Explicit end-of-ad markers: never merge subsequent hits into the same cluster.
@@ -81,15 +84,16 @@ EXPLICIT_STOP_PHRASES = [
 
 # Ambiguous single terms matched on word boundaries only so "werbung" does not
 # match "Bewerbungsgespräch" and "discount" does not match "Discounter".
-WEAK_KEYWORD_PATTERNS = [
-    re.compile(r"\bsponsor(?:ed|ing|s)?\b"),
-    re.compile(r"\bdiscount\b"),
-    re.compile(r"\bsign up\b"),
-    re.compile(r"\bwerbung\b"),
+WEAK_PATTERNS = [
+    r"\bsponsor(ed|ing|s)?\b",
+    r"\bdiscount\b",
+    r"\bsign up\b",
+    r"\bwerbung\b",
 ]
 
-# Combined list kept for readability and external inspection.
-SPONSOR_KEYWORDS = INTRO_KEYWORDS + CTA_KEYWORDS + ["sponsor", "discount", "sign up", "werbung"]
+INTRO_REGEXES = [re.compile(pattern) for pattern in INTRO_PATTERNS]
+CTA_REGEXES = [re.compile(pattern) for pattern in CTA_PATTERNS]
+WEAK_REGEXES = [re.compile(pattern) for pattern in WEAK_PATTERNS]
 
 # Calibrated on EN validation split (12 videos) and de_calib (25 videos) to keep
 # p90 overshoot well below 5 s (EN_val p90=0.17 s, de_calib p90=0.00 s).
@@ -106,20 +110,64 @@ MIN_SEGMENT_SECONDS = 8
 SPAN_NO_POST_PADDING_SECONDS = 12
 
 
-def classify_keyword_snippet(text):
-    """Return "cta", "intro", "weak", or None for a single snippet text."""
-    lowercase_text = text.lower()
+# Characters that only separate words. "." is removed only before a space or at the end,
+# so "incogni.com/ct3003" and "z.B." keep their inner dots.
+SEPARATOR_PATTERN = re.compile(r"[,!?;:\"“”„«»()\[\]…–—_*-]")
+SENTENCE_DOT_PATTERN = re.compile(r"\.(?=\s|$)")
+PERCENT_PATTERN = re.compile(r"\s*%\s*")
+SPACES_PATTERN = re.compile(r"\s+")
+
+
+def normalize_text(text):
+    """Lower case, curly apostrophes straightened, punctuation removed, "20%off" -> "20 % off".
+
+    Same steps as normalizeText() in extension/detector.js.
+    """
+    normalized = caption_text.normalize_caption_text(text).lower()
+    normalized = normalized.replace("’", "'").replace("‘", "'")
+    normalized = SEPARATOR_PATTERN.sub(" ", normalized)
+    normalized = SENTENCE_DOT_PATTERN.sub(" ", normalized)
+    normalized = PERCENT_PATTERN.sub(" % ", normalized)
+    normalized = SPACES_PATTERN.sub(" ", normalized)
+    return normalized.strip()
+
+
+def starts_in_first_part(regexes, joined_text, first_part_length):
+    """True if one of the regexes matches and the match starts inside the first part.
+
+    The first part is the current snippet, the rest is the next snippet. A phrase
+    that starts in the next snippet belongs to that snippet, not to this one.
+    """
+    for regex in regexes:
+        for match in regex.finditer(joined_text):
+            if match.start() < first_part_length:
+                return True
+    return False
+
+
+def classify_keyword_snippet(text, next_text="", previous_text=""):
+    """Return "cta", "intro", "weak", or None for one snippet.
+
+    next_text: the following snippet, so a phrase broken across two caption lines
+    still counts (for the snippet it starts in). previous_text: only used for the
+    negation check ("this video is not" / "sponsored by anyone").
+    """
+    own = normalize_text(text)
+    following = normalize_text(next_text)
+    previous = normalize_text(previous_text)
+    negation_window = (previous + " " + own + " " + following).strip()
     for phrase in NEGATION_PHRASES:
-        if phrase in lowercase_text:
+        if phrase in negation_window:
             return None
-    for keyword in CTA_KEYWORDS:
-        if keyword in lowercase_text:
-            return "cta"
-    for keyword in INTRO_KEYWORDS:
-        if keyword in lowercase_text:
-            return "intro"
-    for pattern in WEAK_KEYWORD_PATTERNS:
-        if pattern.search(lowercase_text) is not None:
+    joined = own
+    if following:
+        joined = own + " " + following
+    if starts_in_first_part(CTA_REGEXES, joined, len(own)):
+        return "cta"
+    if starts_in_first_part(INTRO_REGEXES, joined, len(own)):
+        return "intro"
+    for regex in WEAK_REGEXES:
+        if regex.search(own) is not None:
             return "weak"
     return None
 
@@ -128,19 +176,34 @@ def snippet_contains_keyword(text):
     return classify_keyword_snippet(text) is not None
 
 
+def find_anchor_hits(snippets):
+    """Return [(snippet index, role)] for every snippet with a sponsor anchor (see classify_keyword_snippet)."""
+    hits = []
+    for index in range(len(snippets)):
+        previous_text = ""
+        next_text = ""
+        if index > 0:
+            previous_text = snippets[index - 1]["text"]
+        if index + 1 < len(snippets):
+            next_text = snippets[index + 1]["text"]
+        role = classify_keyword_snippet(snippets[index]["text"], next_text, previous_text)
+        if role is not None:
+            hits.append((index, role))
+    return hits
+
+
 def find_keyword_hits(snippets):
     """Return only the snippets that contain at least one sponsor keyword."""
     hits = []
-    for snippet in snippets:
-        if snippet_contains_keyword(snippet["text"]):
-            hits.append(snippet)
+    for index, _role in find_anchor_hits(snippets):
+        hits.append(snippets[index])
     return hits
 
 
 def has_explicit_stop(text):
-    lowercase_text = text.lower()
+    normalized = normalize_text(text)
     for phrase in EXPLICIT_STOP_PHRASES:
-        if phrase in lowercase_text:
+        if phrase in normalized:
             return True
     return False
 
@@ -155,10 +218,8 @@ def cluster_has_opening_role(cluster):
 def detect_segments(snippets):
     """Return a list of {"start": seconds, "end": seconds} sponsor segments."""
     labeled_hits = []
-    for snippet in snippets:
-        role = classify_keyword_snippet(snippet["text"])
-        if role is not None:
-            labeled_hits.append((snippet, role))
+    for index, role in find_anchor_hits(snippets):
+        labeled_hits.append((snippets[index], role))
 
     if len(labeled_hits) == 0:
         return []

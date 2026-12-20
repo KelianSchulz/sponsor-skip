@@ -1,9 +1,9 @@
-// In-browser sponsor detection: ports keyword-v6 and ml-v6 (TF-IDF + LogReg)
-// plus shared segment_merging logic from the Python backend.
+// In-browser sponsor detection: ports keyword-v7 and ml-v7 (TF-IDF + LogReg + anchor
+// boundaries) plus shared segment_merging logic from the Python backend.
 
-const KEYWORD_DETECTOR_VERSION = 6;
+const KEYWORD_DETECTOR_VERSION = 7;
 const KEYWORD_METHOD_NAME = "keyword-v" + KEYWORD_DETECTOR_VERSION;
-const ML_DEFAULT_METHOD_NAME = "ml-v6";
+const ML_DEFAULT_METHOD_NAME = "ml-v7";
 
 // Controls whether German keyword detection is active in the Store build.
 // Kept active when German p90 overshoot <= 5 s; toggled off otherwise.
@@ -22,50 +22,54 @@ const NEGATION_PHRASES = [
   "keine bezahlte werbung",
 ];
 
-const INTRO_KEYWORDS = [
+// Same pattern strings as keyword_detector.py (a parity test compares both lists).
+// Matched on normalizeText() output: lower case, punctuation removed.
+const INTRO_PATTERNS = [
   // English
-  "sponsored by",
-  "sponsor of this video",
-  "today's sponsor",
-  "thanks to our sponsor",
-  "brought to you by",
-  "thank you to",
+  "\\bsponsored by\\b",
+  "\\bsponsor of (this|today's|the) video\\b",
+  "\\btoday's (video )?sponsor\\b",
+  "\\bthanks to (our|today's|this video's) sponsor\\b",
+  "\\bbrought to you by\\b",
+  "\\bthank you to\\b",
   // German
   "sponsert",
-  "unser sponsor",
-  "unser heutiger sponsor",
-  "sponsor dieses videos",
-  "unterstützt von",
-  "präsentiert von",
-  "werbepartner",
-  "in kooperation mit",
+  "\\bunser sponsor\\b",
+  "\\bheutigen? sponsor\\b",
+  "\\bheutiger sponsor\\b",
+  "\\bsponsor (dieses|des|von diesem) videos?\\b",
+  "\\bunterstützt von\\b",
+  "\\bpräsentiert von\\b",
+  "\\bwerbepartner\\b",
+  "\\bin kooperation mit\\b",
 ];
 
-const CTA_KEYWORDS = [
+const CTA_PATTERNS = [
   // English
-  "promo code",
-  "use code",
-  "use my link",
-  "link in the description",
-  "% off",
-  "percent off",
-  "free trial",
-  ".com/",
-  "for sponsoring",
+  "\\bpromo code\\b",
+  "\\buse (my |the |our )?code\\b",
+  "\\buse my link\\b",
+  "\\blink (is )?(in|down in|below in) (the|my|our) description\\b",
+  "\\d ?% off\\b",
+  "\\bpercent off\\b",
+  "\\bfree trial\\b",
+  "\\.com/",
+  "\\bfor sponsoring\\b",
   // German
-  "sponsern",
-  "rabattcode",
-  "gutscheincode",
-  "mit dem code",
-  "mit meinem code",
-  "prozent rabatt",
-  "link in der beschreibung",
-  "link ist in der beschreibung",
-  "link findet ihr in der beschreibung",
-  "link in der videobeschreibung",
-  "link unten in der beschreibung",
-  "werbung ende",
-  "end of advertisement",
+  "\\bsponsern\\b",
+  "\\b(rabatt|gutschein)code\\b",
+  "\\b(mit|nutzt|benutzt|verwendet) (dafür )?(dem|meinem|meinen|unserem|unseren|den) code\\b",
+  "\\d ?(%|prozent) rabatt\\b",
+  "\\blink (ist |findet ihr |findest du )?(unten |direkt )?in (der|meiner|unserer) (video)?beschreibung\\b",
+  "\\bwerbung ende\\b",
+  "\\bend of advertisement\\b",
+];
+
+const WEAK_PATTERNS = [
+  "\\bsponsor(ed|ing|s)?\\b",
+  "\\bdiscount\\b",
+  "\\bsign up\\b",
+  "\\bwerbung\\b",
 ];
 
 const EXPLICIT_STOP_PHRASES = [
@@ -73,16 +77,21 @@ const EXPLICIT_STOP_PHRASES = [
   "end of advertisement",
 ];
 
-// Unicode word boundaries matching Python's default (?u)\b...\b so "werbung"
-// does not match "Bewerbungsgespräch" and "discount" does not match "Discounter".
-const WEAK_KEYWORD_PATTERNS = [
-  /(?<![\p{L}\p{N}_])sponsor(?:ed|ing|s)?(?![\p{L}\p{N}_])/u,
-  /(?<![\p{L}\p{N}_])discount(?![\p{L}\p{N}_])/u,
-  /(?<![\p{L}\p{N}_])sign up(?![\p{L}\p{N}_])/u,
-  /(?<![\p{L}\p{N}_])werbung(?![\p{L}\p{N}_])/u,
-];
+// JavaScript's \b only knows ASCII letters; Python's knows all Unicode letters.
+// This replacement gives \b Python's meaning, so "ü" counts as a letter in both.
+const UNICODE_WORD_BOUNDARY =
+  "(?:(?<![\\p{L}\\p{N}_])(?=[\\p{L}\\p{N}_])|(?<=[\\p{L}\\p{N}_])(?![\\p{L}\\p{N}_]))";
 
-const SPONSOR_KEYWORDS = INTRO_KEYWORDS.concat(CTA_KEYWORDS, ["sponsor", "discount", "sign up", "werbung"]);
+function compilePythonPattern(pattern) {
+  // "g": find every match (needed to check where each one starts), "u": Unicode classes.
+  return new RegExp(pattern.split("\\b").join(UNICODE_WORD_BOUNDARY), "gu");
+}
+
+const INTRO_REGEXES = INTRO_PATTERNS.map(compilePythonPattern);
+const CTA_REGEXES = CTA_PATTERNS.map(compilePythonPattern);
+const WEAK_REGEXES = WEAK_PATTERNS.map(compilePythonPattern);
+
+const SPONSOR_KEYWORDS = INTRO_PATTERNS.concat(CTA_PATTERNS, WEAK_PATTERNS);
 
 const KEYWORD_SHORT_GAP_SECONDS = 20;
 const KEYWORD_LONG_GAP_TO_CTA_SECONDS = 85;
@@ -226,25 +235,93 @@ function segmentsFromProbabilities(
   return segments;
 }
 
-function classifyKeywordSnippet(text) {
-  const lowercaseText = String(text || "").toLowerCase();
+// Same as normalize_caption_text() in backend/caption_text.py: one clean-up for every
+// caption source before keyword rules, context window and model (the training data
+// had undecoded "&nbsp;", browser captions never do).
+const CAPTION_NAMED_ENTITIES = [
+  ["&nbsp;", " "],
+  ["&amp;", "&"],
+  ["&lt;", "<"],
+  ["&gt;", ">"],
+  ["&quot;", '"'],
+  ["&apos;", "'"],
+];
+
+function decodeEntityNumber(numberText, base) {
+  const code = Number.parseInt(numberText, base);
+  if (!(code > 0 && code <= 0x10ffff)) {
+    return "";
+  }
+  return String.fromCodePoint(code);
+}
+
+function normalizeCaptionText(text) {
+  let normalized = String(text || "");
+  // Twice: "&amp;#39;" becomes "&#39;" in the first round and "'" in the second.
+  for (let round = 0; round < 2; round += 1) {
+    for (const pair of CAPTION_NAMED_ENTITIES) {
+      normalized = normalized.split(pair[0]).join(pair[1]);
+    }
+    normalized = normalized.replace(/&#(\d+);/g, function (match, digits) {
+      return decodeEntityNumber(digits, 10);
+    });
+    normalized = normalized.replace(/&#x([0-9a-fA-F]+);/g, function (match, digits) {
+      return decodeEntityNumber(digits, 16);
+    });
+  }
+  normalized = normalized.split("\u00a0").join(" ");
+  return normalized.replace(/\s+/g, " ").trim();
+}
+
+// Same steps as normalize_text() in keyword_detector.py.
+function normalizeText(text) {
+  let normalized = normalizeCaptionText(text).toLowerCase();
+  normalized = normalized.split("\u2019").join("'").split("\u2018").join("'");
+  normalized = normalized.replace(/[,!?;:"“”„«»()\[\]…–—_*-]/g, " ");
+  normalized = normalized.replace(/\.(?=\s|$)/g, " ");
+  normalized = normalized.replace(/\s*%\s*/g, " % ");
+  normalized = normalized.replace(/\s+/g, " ");
+  return normalized.trim();
+}
+
+function startsInFirstPart(regexes, joinedText, firstPartLength) {
+  for (const regex of regexes) {
+    regex.lastIndex = 0;
+    let match = regex.exec(joinedText);
+    while (match !== null) {
+      if (match.index < firstPartLength) {
+        return true;
+      }
+      // An empty match would not move lastIndex forward; step manually to avoid a loop.
+      if (match[0].length === 0) {
+        regex.lastIndex += 1;
+      }
+      match = regex.exec(joinedText);
+    }
+  }
+  return false;
+}
+
+function classifyKeywordSnippet(text, nextText, previousText) {
+  const own = normalizeText(text);
+  const following = normalizeText(nextText);
+  const previous = normalizeText(previousText);
+  const negationWindow = (previous + " " + own + " " + following).trim();
   for (const phrase of NEGATION_PHRASES) {
-    if (lowercaseText.includes(phrase)) {
+    if (negationWindow.includes(phrase)) {
       return null;
     }
   }
-  for (const keyword of CTA_KEYWORDS) {
-    if (lowercaseText.includes(keyword)) {
-      return "cta";
-    }
+  const joined = following ? own + " " + following : own;
+  if (startsInFirstPart(CTA_REGEXES, joined, own.length)) {
+    return "cta";
   }
-  for (const keyword of INTRO_KEYWORDS) {
-    if (lowercaseText.includes(keyword)) {
-      return "intro";
-    }
+  if (startsInFirstPart(INTRO_REGEXES, joined, own.length)) {
+    return "intro";
   }
-  for (const pattern of WEAK_KEYWORD_PATTERNS) {
-    if (pattern.test(lowercaseText)) {
+  for (const regex of WEAK_REGEXES) {
+    regex.lastIndex = 0;
+    if (regex.test(own)) {
       return "weak";
     }
   }
@@ -255,10 +332,23 @@ function snippetContainsKeyword(text) {
   return classifyKeywordSnippet(text) !== null;
 }
 
+function findAnchorHits(snippets) {
+  const hits = [];
+  for (let index = 0; index < snippets.length; index += 1) {
+    const previousText = index > 0 ? snippets[index - 1].text : "";
+    const nextText = index + 1 < snippets.length ? snippets[index + 1].text : "";
+    const role = classifyKeywordSnippet(snippets[index].text, nextText, previousText);
+    if (role !== null) {
+      hits.push([index, role]);
+    }
+  }
+  return hits;
+}
+
 function hasExplicitStop(text) {
-  const lowercaseText = String(text || "").toLowerCase();
+  const normalized = normalizeText(text);
   for (const phrase of EXPLICIT_STOP_PHRASES) {
-    if (lowercaseText.includes(phrase)) {
+    if (normalized.includes(phrase)) {
       return true;
     }
   }
@@ -280,11 +370,8 @@ function keywordDetectSegments(snippets) {
   }
 
   const labeledHits = [];
-  for (const snippet of snippets) {
-    const role = classifyKeywordSnippet(snippet.text);
-    if (role !== null) {
-      labeledHits.push({ snippet: snippet, role: role });
-    }
+  for (const hit of findAnchorHits(snippets)) {
+    labeledHits.push({ snippet: snippets[hit[0]], role: hit[1] });
   }
   if (labeledHits.length === 0) {
     return [];
@@ -373,7 +460,7 @@ function buildSnippetTexts(snippets, contextSnippets) {
     const lastIndex = Math.min(snippets.length - 1, index + contextSnippets);
     const windowParts = [];
     for (let windowIndex = firstIndex; windowIndex <= lastIndex; windowIndex += 1) {
-      windowParts.push(snippets[windowIndex].text);
+      windowParts.push(normalizeCaptionText(snippets[windowIndex].text));
     }
     texts.push(windowParts.join(" "));
   }
@@ -384,7 +471,7 @@ function buildCausalRightText(snippets, index, lookaheadSnippets) {
   const lastIndex = Math.min(snippets.length - 1, index + lookaheadSnippets);
   const windowParts = [];
   for (let windowIndex = index; windowIndex <= lastIndex; windowIndex += 1) {
-    windowParts.push(snippets[windowIndex].text);
+    windowParts.push(normalizeCaptionText(snippets[windowIndex].text));
   }
   return windowParts.join(" ");
 }
@@ -434,6 +521,111 @@ function scoreSnippetTextMl(text, model) {
   return 1 / (1 + Math.exp(-logit));
 }
 
+// ---------- Anchor boundaries (same rules as backend/anchor_boundaries.py, ml-v7) ----------
+// The classifier can start a segment during normal talk ABOUT ads and stop it right
+// after the sponsor announcement (1RsKsEpUH3c). Boundaries are moved to the anchors.
+const ANCHOR_MAX_LEAD_BEFORE_INTRO_SECONDS = 15;
+const ANCHOR_INTRO_PADDING_BEFORE_SECONDS = 2;
+const ANCHOR_MAX_TAIL_AFTER_INTRO_SECONDS = 20;
+const ANCHOR_MAX_INTRO_TO_CTA_SECONDS = 150;
+const ANCHOR_CTA_END_OFFSET_SECONDS = 1;
+const ANCHOR_MIN_SEGMENT_SECONDS = 10;
+
+function anchorTimes(snippets, anchorHits, wantedRole) {
+  const times = [];
+  for (const hit of anchorHits) {
+    if (hit[1] === wantedRole) {
+      const snippet = snippets[hit[0]];
+      times.push([snippet.start, cappedSnippetEnd(snippet, MAX_SNIPPET_DURATION_SECONDS)]);
+    }
+  }
+  times.sort(function (first, second) {
+    return first[0] - second[0] || first[1] - second[1];
+  });
+  return times;
+}
+
+function firstCtaAfter(ctaTimes, afterSeconds, introStart) {
+  for (const cta of ctaTimes) {
+    if (cta[0] > afterSeconds && cta[0] - introStart <= ANCHOR_MAX_INTRO_TO_CTA_SECONDS) {
+      return cta;
+    }
+  }
+  return null;
+}
+
+function mergeSegments(segments) {
+  const ordered = segments.slice().sort(function (first, second) {
+    return first.start - second.start;
+  });
+  const merged = [];
+  for (const segment of ordered) {
+    if (merged.length > 0 && segment.start <= merged[merged.length - 1].end) {
+      merged[merged.length - 1].end = Math.max(merged[merged.length - 1].end, segment.end);
+    } else {
+      merged.push({ start: segment.start, end: segment.end });
+    }
+  }
+  return merged;
+}
+
+function adjustSegmentsWithAnchors(snippets, segments, anchorHits) {
+  const introTimes = anchorTimes(snippets, anchorHits, "intro");
+  const ctaTimes = anchorTimes(snippets, anchorHits, "cta");
+  const adjusted = [];
+
+  for (const segment of segments) {
+    let start = segment.start;
+    let end = segment.end;
+    const introsInside = [];
+    for (const intro of introTimes) {
+      if (start <= intro[0] && intro[0] <= end) {
+        introsInside.push(intro[0]);
+      }
+    }
+    if (introsInside.length > 0) {
+      const firstIntro = introsInside[0];
+      if (firstIntro - start > ANCHOR_MAX_LEAD_BEFORE_INTRO_SECONDS) {
+        start = Math.max(start, firstIntro - ANCHOR_INTRO_PADDING_BEFORE_SECONDS);
+      }
+      const lastIntro = introsInside[introsInside.length - 1];
+      if (end - lastIntro <= ANCHOR_MAX_TAIL_AFTER_INTRO_SECONDS) {
+        const cta = firstCtaAfter(ctaTimes, end, lastIntro);
+        if (cta !== null) {
+          end = Math.max(end, cta[1] - ANCHOR_CTA_END_OFFSET_SECONDS);
+        }
+      }
+    }
+    adjusted.push({ start: start, end: end });
+  }
+
+  for (const intro of introTimes) {
+    const cta = firstCtaAfter(ctaTimes, intro[0], intro[0]);
+    if (cta === null) {
+      continue;
+    }
+    const pair = { start: Math.max(0, intro[0] - ANCHOR_INTRO_PADDING_BEFORE_SECONDS), end: cta[1] - ANCHOR_CTA_END_OFFSET_SECONDS };
+    let touchesExisting = false;
+    for (const segment of adjusted) {
+      if (segment.start < pair.end && pair.start < segment.end) {
+        touchesExisting = true;
+        break;
+      }
+    }
+    if (!touchesExisting) {
+      adjusted.push(pair);
+    }
+  }
+
+  const result = [];
+  for (const segment of mergeSegments(adjusted)) {
+    if (segment.end - segment.start >= ANCHOR_MIN_SEGMENT_SECONDS) {
+      result.push(segment);
+    }
+  }
+  return result;
+}
+
 function mlDetectSegments(snippets, model) {
   if (!Array.isArray(snippets) || snippets.length === 0 || !model || !model.features) {
     return [];
@@ -451,7 +643,7 @@ function mlDetectSegments(snippets, model) {
   const rightTrimThreshold = typeof model.right_trim_threshold === "number" ? model.right_trim_threshold : 0;
   const rightTrimMaxSteps = typeof model.right_trim_max_steps === "number" ? model.right_trim_max_steps : 2;
 
-  return segmentsFromProbabilities(
+  const segments = segmentsFromProbabilities(
     snippets,
     probabilities,
     model.threshold,
@@ -468,6 +660,11 @@ function mlDetectSegments(snippets, model) {
       },
     }
   );
+  // Older exported models (ml-v6.json) have no flag: they keep the v6 behaviour.
+  if (model.use_anchor_boundaries !== true) {
+    return segments;
+  }
+  return adjustSegmentsWithAnchors(snippets, segments, findAnchorHits(snippets));
 }
 
 function selectMethodForLanguage(language) {
@@ -515,6 +712,13 @@ if (typeof module !== "undefined" && module.exports) {
     segmentsFromProbabilities,
     classifyKeywordSnippet,
     snippetContainsKeyword,
+    normalizeCaptionText,
+    normalizeText,
+    findAnchorHits,
+    adjustSegmentsWithAnchors,
+    INTRO_PATTERNS,
+    CTA_PATTERNS,
+    WEAK_PATTERNS,
     keywordDetectSegments,
     buildSnippetTexts,
     buildCausalRightText,

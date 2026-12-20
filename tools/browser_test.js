@@ -10,7 +10,7 @@
  *   4. Clicking the button jumps forward to the segment end
  *
  * Usage:
- *   node tools/browser_test.js [--extension extension] [--no-backend] [--videos id1[:seek],id2[:seek]]
+ *   node tools/browser_test.js [--extension extension] [--no-backend] [--ad-wait sec] [--videos id1[:seek],id2[:seek]]
  */
 
 const fs = require("fs");
@@ -30,6 +30,7 @@ function parseArgs(argv) {
     noBackend: false,
     videos: DEFAULT_VIDEOS,
     timeoutMs: 35000,
+    adWaitMs: 40000,
   };
 
   for (let i = 2; i < argv.length; i += 1) {
@@ -38,6 +39,8 @@ function parseArgs(argv) {
       options.extensionDir = path.resolve(argv[++i]);
     } else if (arg === "--no-backend") {
       options.noBackend = true;
+    } else if (arg === "--ad-wait" && i + 1 < argv.length) {
+      options.adWaitMs = Number(argv[++i]) * 1000;
     } else if (arg === "--timeout" && i + 1 < argv.length) {
       options.timeoutMs = Number(argv[++i]) * 1000;
     } else if (arg === "--videos" && i + 1 < argv.length) {
@@ -98,6 +101,9 @@ async function checkForCaptchaOrBlock(page) {
 
 async function waitForAdToFinish(page, timeoutMs) {
   const deadline = Date.now() + timeoutMs;
+  // An ad can start a moment AFTER the page looked ad-free (pre-roll loads late, or
+  // several ads in a row), so require 3 ad-free checks in a row before returning.
+  let adFreeChecks = 0;
   while (Date.now() < deadline) {
     const adShowing = await page
       .evaluate(() => {
@@ -106,8 +112,14 @@ async function waitForAdToFinish(page, timeoutMs) {
       })
       .catch(() => false);
     if (!adShowing) {
-      return;
+      adFreeChecks += 1;
+      if (adFreeChecks >= 3) {
+        return;
+      }
+      await page.waitForTimeout(1000);
+      continue;
     }
+    adFreeChecks = 0;
     // Use YouTube's own "Skip ad" button when it is offered; otherwise wait the ad out.
     const skipAd = page.locator(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern").first();
     if (await skipAd.isVisible({ timeout: 300 }).catch(() => false)) {
@@ -241,7 +253,7 @@ async function testVideo(context, page, video, options) {
     }
 
     // Pre-roll ads reuse the same <video> element; seeking during an ad would seek the ad.
-    await waitForAdToFinish(page, 40000);
+    await waitForAdToFinish(page, options.adWaitMs);
 
     const seekTarget =
       detectedSegments && detectedSegments.length > 0
@@ -268,11 +280,20 @@ async function testVideo(context, page, video, options) {
         }
       }, seekTarget);
       // Wait until playback really is near the target (or give up after ~8 s).
+      // Halfway through, seek once more: a seek during an ad hand-over is sometimes dropped.
       for (let attempt = 0; attempt < 16; attempt += 1) {
         await page.waitForTimeout(500);
         const now = await page.evaluate(() => document.querySelector("video.html5-main-video")?.currentTime || 0);
         if (Math.abs(now - seekTarget) < 6) {
           break;
+        }
+        if (attempt === 8) {
+          await page.evaluate((t) => {
+            const player = document.querySelector("#movie_player");
+            if (player && typeof player.seekTo === "function") {
+              player.seekTo(t, true);
+            }
+          }, seekTarget);
         }
       }
       await page.waitForTimeout(1000);

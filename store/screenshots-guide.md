@@ -10,7 +10,7 @@ The Chrome Web Store requires at least 1 screenshot (recommended 2–3) at **128
    - Resize the browser window or capture the viewport at `1280×800` (DevTools → Device Toolbar → Custom `1280×800` → Capture screenshot).
 
 2. **Extension Popup showing detected segments (1280×800)**
-   - On the same watch page, click the **Sponsor Skip** icon in the Chrome toolbar so the popup opens, showing the toggle ON, the detected `MM:SS – MM:SS` segments, and the `ml-v6` / `keyword-v6` detector badge.
+   - On the same watch page, click the **Sponsor Skip** icon in the Chrome toolbar so the popup opens, showing the toggle ON, the detected `MM:SS – MM:SS` segments, and the `ml-v7` / `keyword-v7` detector badge.
    - Capture at `1280×800` (or place the popup screenshot centered on a clean `#0f172a` / `#f8fafc` canvas at `1280×800`).
 
 3. **Store Icon / Promo Tile (optional, 440×280 small promo tile)**
