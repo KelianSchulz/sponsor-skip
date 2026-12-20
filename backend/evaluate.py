@@ -38,8 +38,11 @@ from pathlib import Path
 import joblib
 
 import embed_detector
+import hashlib
+
 import keyword_detector
 import ml_detector
+import store_detector
 import train_model
 
 DEFAULT_EVAL_DIR = Path(__file__).parent / "data" / "eval"
@@ -54,7 +57,15 @@ DETECTORS = {
     "keyword": keyword_detector,
     "ml": ml_detector,
     "embed": embed_detector,
+    # What the browser extension runs: en -> ml, other languages -> keyword.
+    "store": store_detector,
 }
+# data/eval/live: captions collected through the extension's own path in Chrome
+# (tools/collect_live_set.js). Split into a calibration half (rules may be tuned on it)
+# and a test half (only measured). The two videos below were studied in detail while
+# diagnosing the "button before the sponsor" bug, so they always go to calibration.
+LIVE_FOLDER = "live"
+LIVE_INSPECTED_VIDEO_IDS = {"1RsKsEpUH3c", "XPct6sCkkpU"}
 # A true segment counts as "hit" when a detected segment overlaps it at least this much (see iou()).
 IOU_HIT_THRESHOLD = 0.5
 
@@ -63,6 +74,23 @@ def load_videos(videos_dir):
     videos = []
     for json_file in sorted(videos_dir.glob("*.json")):
         videos.append(json.loads(json_file.read_text()))
+    return videos
+
+
+def is_live_calibration_video(video_id):
+    """Deterministic half split by a hash of the id, so it never changes between runs or machines."""
+    if video_id in LIVE_INSPECTED_VIDEO_IDS:
+        return True
+    return int(hashlib.md5(video_id.encode("utf-8")).hexdigest(), 16) % 2 == 0
+
+
+def load_live_videos(eval_dir, part):
+    """part: "all", "calib" or "test" (see is_live_calibration_video)."""
+    videos = []
+    for video in load_videos(eval_dir / LIVE_FOLDER):
+        is_calibration = is_live_calibration_video(video["video_id"])
+        if part == "all" or (part == "calib" and is_calibration) or (part == "test" and not is_calibration):
+            videos.append(video)
     return videos
 
 
@@ -583,7 +611,9 @@ def evaluate_all_methods(videos, language, language_label, per_video):
     for method_name, detector in DETECTORS.items():
         video_results = []
         for video in videos:
-            detected_segments = run_detector(detector, video["snippets"], language)
+            # Live videos mix languages: each file carries the language the browser saw.
+            video_language = video.get("language") or language
+            detected_segments = run_detector(detector, video["snippets"], video_language)
             result = evaluate_video(detected_segments, video["sponsor_segments"])
             video_results.append(result)
             if per_video:
@@ -765,6 +795,14 @@ def collect_summary_rows(arguments):
         # Never score on calibration videos: the German threshold was tuned on them.
         if train_model.is_calibration_folder(folder_name):
             print("Skipping", folder_name, "- calibration folders are not test data")
+            continue
+        if folder_name in ("live", "live_test"):
+            # "live" = all live videos (includes the calibration half!), "live_test" = test half only.
+            videos = load_live_videos(arguments.eval_dir, "all" if folder_name == "live" else "test")
+            if len(videos) == 0:
+                print("No live videos in", arguments.eval_dir / LIVE_FOLDER, "- skipping", folder_name)
+                continue
+            summary_rows.extend(evaluate_all_methods(videos, "", folder_name, arguments.per_video))
             continue
         videos_dir = arguments.eval_dir / folder_name
         if not videos_dir.is_dir():

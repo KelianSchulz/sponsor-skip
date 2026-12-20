@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8" ?><timedtext format="3">
+<head>
+<ws id="0"/>
+<ws id="1" mh="2" ju="0" sd="3"/>
+<wp id="0"/>
+<wp id="1" ap="6" ah="20" av="100" rc="2" cc="40"/>
+</head>
+<body>
+<w t="0" id="1" wp="1" ws="1"/>
+<p t="108246" d="2740" w="1"><s> and</s><s t="211"> instead</s><s t="633"> immortalize</s><s t="1265"> them</s><s t="1529"> in</s><s t="1687"> a</s></p>
+<p t="109986" d="1000" w="1" a="1">
+</p>
+<p t="110039" d="3056" w="1"><s> personal</s><s t="474"> photo</s><s t="790"> book</s><s t="1001">,</s><s t="1107"> which</s><s t="1423"> brings</s><s t="1792"> me</s><s t="1950"> to</s></p>
+<p t="112095" d="1000" w="1" a="1">
+</p>
+<p t="112148" d="2951" w="1"><s> today&#39;s</s><s t="421"> video</s><s t="738"> sponsor</s><s t="1107">,</s><s t="1212"> Journey</s><s t="1634"> Print</s><s t="1898">.</s></p>
+</body>
+</timedtext>

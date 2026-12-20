@@ -446,7 +446,7 @@ def test_english_test_split_trains_without_test_videos_and_evaluates_only_them(t
         assert language_label == "en (test split)"
         assert summary["videos"] == len(test_ids)
         method_names.append(method_name)
-    assert method_names == ["keyword", "ml", "embed"]
+    assert method_names == ["keyword", "ml", "embed", "store"]
 
 
 def test_english_test_split_restores_the_shipped_models(tmp_path, monkeypatch):
@@ -626,3 +626,28 @@ def test_summarize_reports_boundary_errors_and_outside_shares():
     assert summary["share_completely_after"] == 0.0
     table = evaluate.format_boundary_table([("en", "ml", summary)])
     assert "| en | ml | 2 |" in table
+
+
+def test_store_detector_uses_ml_for_english_and_keyword_otherwise(monkeypatch):
+    import store_detector
+
+    monkeypatch.setattr(store_detector.ml_detector, "detect_segments", lambda snippets: [{"start": 1.0, "end": 2.0}])
+    monkeypatch.setattr(store_detector.keyword_detector, "detect_segments", lambda snippets: [{"start": 5.0, "end": 9.0}])
+    assert store_detector.detect_segments([], "en") == [{"start": 1.0, "end": 2.0}]
+    assert store_detector.detect_segments([], "de") == [{"start": 5.0, "end": 9.0}]
+
+
+def test_live_split_is_deterministic_and_keeps_inspected_videos_in_calibration(tmp_path):
+    live_dir = tmp_path / "live"
+    live_dir.mkdir()
+    ids = ["1RsKsEpUH3c", "XPct6sCkkpU", "aaaaaaaaaaa", "bbbbbbbbbbb", "ccccccccccc", "ddddddddddd"]
+    for video_id in ids:
+        (live_dir / (video_id + ".json")).write_text(
+            json.dumps({"video_id": video_id, "language": "en", "snippets": [], "sponsor_segments": []})
+        )
+    calibration = {video["video_id"] for video in evaluate.load_live_videos(tmp_path, "calib")}
+    test = {video["video_id"] for video in evaluate.load_live_videos(tmp_path, "test")}
+    assert {"1RsKsEpUH3c", "XPct6sCkkpU"} <= calibration
+    assert calibration.isdisjoint(test)
+    assert calibration | test == set(ids)
+    assert len(evaluate.load_live_videos(tmp_path, "all")) == len(ids)

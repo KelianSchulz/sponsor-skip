@@ -238,3 +238,8 @@ backend/data/external/
 
 # Node dependencies (Playwright devDependency for tools/browser_test.js)
 node_modules/
+
+# Live evaluation set (browser captions, third-party content) and its candidate list.
+backend/data/eval/live/
+backend/data/live_candidates.json
+backend/data/live_reference/

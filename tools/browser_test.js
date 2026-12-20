@@ -392,7 +392,12 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error(err);
-  process.exit(1);
-});
+// Reused by tools/collect_live_set.js; only run the test when started directly.
+module.exports = { dismissConsentIfPresent, checkForCaptchaOrBlock, waitForAdToFinish };
+
+if (require.main === module) {
+  main().catch((err) => {
+    console.error(err);
+    process.exit(1);
+  });
+}
