@@ -72,6 +72,30 @@ test("selectCaptionTrack prefers manual track matching ASR spoken language over 
   assert.equal(selected.kind, undefined);
 });
 
+test("selectCaptionTrack takes the original ASR track, not the auto-dub ASR track", function () {
+  // Mirrors 1RsKsEpUH3c / XPct6sCkkpU: German videos with YouTube auto-dubbing into English.
+  const dubbed = [
+    { languageCode: "de", kind: "asr", vssId: "a.de", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de&kind=asr" },
+    { languageCode: "en-US", kind: "asr", vssId: "a.en-US", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=en-US&kind=asr" },
+  ];
+  assert.equal(selectCaptionTrack(dubbed).vssId, "a.de");
+
+  // A manual track in the preferred order still wins only if it matches the spoken language.
+  const withManualGerman = [{ languageCode: "de", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de" }].concat(dubbed);
+  assert.equal(selectCaptionTrack(withManualGerman).kind, undefined);
+  assert.equal(selectCaptionTrack(withManualGerman).languageCode, "de");
+});
+
+test("selectCaptionTrack keeps the single-ASR behaviour (no dubbing)", function () {
+  const tracks = [
+    { languageCode: "en", kind: "asr", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=en&kind=asr" },
+    { languageCode: "de", kind: "asr", baseUrl: "https://www.youtube.com/api/timedtext?v=1&lang=de&kind=asr" },
+  ];
+  // Two ASR tracks, English first: English is the original here.
+  assert.equal(selectCaptionTrack(tracks).languageCode, "en");
+  assert.equal(selectCaptionTrack([tracks[1]]).languageCode, "de");
+});
+
 test("selectCaptionTrack returns null when no usable tracks exist", function () {
   assert.equal(selectCaptionTrack([]), null);
   assert.equal(selectCaptionTrack(null), null);
