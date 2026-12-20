@@ -171,16 +171,72 @@ def matched_overshoots(detected_segments, true_segments):
     """
     overshoots = []
     for detected_segment in detected_segments:
-        best_true = None
-        best_overlap = 0.0
-        for true_segment in true_segments:
-            overlap = interval_overlap(detected_segment, true_segment)
-            if overlap > best_overlap:
-                best_overlap = overlap
-                best_true = true_segment
+        best_true = best_matching_true_segment(detected_segment, true_segments)
         if best_true is not None:
             overshoots.append(max(0.0, detected_segment["end"] - best_true["end"]))
     return overshoots
+
+
+def best_matching_true_segment(detected_segment, true_segments):
+    """The true segment that overlaps detected_segment most, or None if none overlaps."""
+    best_true = None
+    best_overlap = 0.0
+    for true_segment in true_segments:
+        overlap = interval_overlap(detected_segment, true_segment)
+        if overlap > best_overlap:
+            best_overlap = overlap
+            best_true = true_segment
+    return best_true
+
+
+def signed_boundary_errors(detected_segments, true_segments):
+    """Return (start_errors, end_errors) in seconds for detections that overlap a true segment.
+
+    Signed on purpose: negative = too early, positive = too late. A detection
+    that starts 40 s before the ad (button shows during normal content) and one
+    that starts 40 s inside the ad (ad plays before the button) are different
+    bugs, and an absolute error would hide which one we have.
+    """
+    start_errors = []
+    end_errors = []
+    for detected_segment in detected_segments:
+        best_true = best_matching_true_segment(detected_segment, true_segments)
+        if best_true is not None:
+            start_errors.append(detected_segment["start"] - best_true["start"])
+            end_errors.append(detected_segment["end"] - best_true["end"])
+    return start_errors, end_errors
+
+
+def count_detections_outside(detected_segments, true_segments):
+    """Return (completely_before, completely_after) counts for detections without any overlap.
+
+    Each such detection is compared with the NEAREST true segment: "before" means it
+    ends before that ad starts (e.g. only the lead-up to the announcement was
+    detected), "after" means it starts after the ad ended.
+    Videos without a true segment add nothing here (there is no ad to be before/after).
+    """
+    completely_before = 0
+    completely_after = 0
+    if len(true_segments) == 0:
+        return completely_before, completely_after
+    for detected_segment in detected_segments:
+        if best_matching_true_segment(detected_segment, true_segments) is not None:
+            continue
+        nearest_true = None
+        nearest_distance = None
+        for true_segment in true_segments:
+            if detected_segment["end"] <= true_segment["start"]:
+                distance = true_segment["start"] - detected_segment["end"]
+            else:
+                distance = detected_segment["start"] - true_segment["end"]
+            if nearest_distance is None or distance < nearest_distance:
+                nearest_distance = distance
+                nearest_true = true_segment
+        if detected_segment["end"] <= nearest_true["start"]:
+            completely_before += 1
+        else:
+            completely_after += 1
+    return completely_before, completely_after
 
 
 def overshoot_metrics(detected_segments, true_segments):
@@ -282,6 +338,8 @@ def evaluate_video(detected_segments, true_segments):
     overshoot_sum = 0.0
     for overshoot in overshoots:
         overshoot_sum += overshoot
+    start_errors, end_errors = signed_boundary_errors(detected, true)
+    completely_before, completely_after = count_detections_outside(detected, true)
 
     return {
         "overlap_seconds": overlap,
@@ -295,6 +353,11 @@ def evaluate_video(detected_segments, true_segments):
         "overshoot_seconds": overshoot_sum,
         "matched_segment_count": len(overshoots),
         "overshoots": overshoots,
+        "start_errors": start_errors,
+        "end_errors": end_errors,
+        "detected_segment_count": len(detected),
+        "detections_completely_before": completely_before,
+        "detections_completely_after": completely_after,
     }
 
 
@@ -328,7 +391,19 @@ def summarize(video_results):
     matched_segment_sum = 0
     all_overshoots = []
     videos_overshoot_over_10s = 0
+    all_start_errors = []
+    all_end_errors = []
+    detected_segment_sum = 0
+    completely_before_sum = 0
+    completely_after_sum = 0
     for result in video_results:
+        # .get(): results built by older code or by hand in tests may lack these keys.
+        all_start_errors.extend(result.get("start_errors", []))
+        all_end_errors.extend(result.get("end_errors", []))
+        if result["true_seconds"] > 0:
+            detected_segment_sum += result.get("detected_segment_count", 0)
+        completely_before_sum += result.get("detections_completely_before", 0)
+        completely_after_sum += result.get("detections_completely_after", 0)
         precisions.append(result["precision"])
         recalls.append(result["recall"])
         f1_scores.append(result["f1"])
@@ -371,6 +446,12 @@ def summarize(video_results):
     if len(all_overshoots) > 0:
         max_overshoot_seconds = max(all_overshoots)
 
+    share_before = None
+    share_after = None
+    if detected_segment_sum > 0:
+        share_before = completely_before_sum / detected_segment_sum
+        share_after = completely_after_sum / detected_segment_sum
+
     return {
         "videos": len(video_results),
         "videos_without_detection": videos_without_detection,
@@ -389,6 +470,16 @@ def summarize(video_results):
         "p90_overshoot_seconds": p90_overshoot_seconds,
         "max_overshoot_seconds": max_overshoot_seconds,
         "videos_overshoot_over_10s": videos_overshoot_over_10s,
+        "matched_detections": len(all_start_errors),
+        "mean_start_error_seconds": mean_of_defined(all_start_errors),
+        "p10_start_error_seconds": percentile_value(all_start_errors, 10),
+        "p90_start_error_seconds": percentile_value(all_start_errors, 90),
+        "mean_end_error_seconds": mean_of_defined(all_end_errors),
+        "p10_end_error_seconds": percentile_value(all_end_errors, 10),
+        "p90_end_error_seconds": percentile_value(all_end_errors, 90),
+        "detected_segments_in_ad_videos": detected_segment_sum,
+        "share_completely_before": share_before,
+        "share_completely_after": share_after,
     }
 
 
@@ -429,6 +520,37 @@ def format_summary_table(summary_rows):
                 format_number(summary["p90_overshoot_seconds"]),
                 format_number(summary["max_overshoot_seconds"]),
                 summary["videos_overshoot_over_10s"],
+            )
+        )
+    return "\n".join(lines)
+
+
+def format_boundary_table(summary_rows):
+    """Second Markdown table: signed boundary errors (negative = too early, positive = too late).
+
+    p10 shows the "too early" tail, p90 the "too late" tail. The shares count
+    detections that do not overlap any ad at all and lie completely before or after
+    the nearest one, out of all detections in videos that have an ad.
+    """
+    lines = [
+        "| Language | Method | Matched detections | Start error mean (s) | Start p10 (s) | Start p90 (s) "
+        "| End error mean (s) | End p10 (s) | End p90 (s) | Completely before ad | Completely after ad |",
+        "|---|---|---|---|---|---|---|---|---|---|---|",
+    ]
+    for language, method_name, summary in summary_rows:
+        lines.append(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+                language,
+                method_name,
+                summary["matched_detections"],
+                format_number(summary["mean_start_error_seconds"]),
+                format_number(summary["p10_start_error_seconds"]),
+                format_number(summary["p90_start_error_seconds"]),
+                format_number(summary["mean_end_error_seconds"]),
+                format_number(summary["p10_end_error_seconds"]),
+                format_number(summary["p90_end_error_seconds"]),
+                format_number(summary["share_completely_before"]),
+                format_number(summary["share_completely_after"]),
             )
         )
     return "\n".join(lines)
@@ -619,6 +741,9 @@ def main(argument_list=None):
         print("No evaluation videos found in", arguments.eval_dir, "- nothing to report.")
         return
     print(format_summary_table(summary_rows))
+    print()
+    print("Boundary errors (negative = too early, positive = too late):")
+    print(format_boundary_table(summary_rows))
 
 
 def collect_summary_rows(arguments):
