@@ -16,7 +16,8 @@
     {
       "matches": ["https://www.youtube.com/*"],
       "js": ["page_bridge.js"],
-      "world": "MAIN"
+      "world": "MAIN",
+      "run_at": "document_start"
     }
   ]
 }

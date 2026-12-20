@@ -152,7 +152,12 @@ function onTimeUpdate(event) {
 
 const CAPTION_REQUEST_TYPE = "SPONSOR_SKIP_GET_CAPTION_TRACKS";
 const CAPTION_RESPONSE_TYPE = "SPONSOR_SKIP_CAPTION_TRACKS";
-const CAPTION_BRIDGE_TIMEOUT_MS = 2000;
+const TRANSCRIPT_REQUEST_TYPE = "SPONSOR_SKIP_GET_TRANSCRIPT";
+const TRANSCRIPT_RESPONSE_TYPE = "SPONSOR_SKIP_TRANSCRIPT";
+// page_bridge.js polls the player for up to 3 s.
+const TRACKS_TIMEOUT_MS = 4000;
+// page_bridge.js waits up to 6 s for the player's timedtext response, then tries get_transcript.
+const TRANSCRIPT_TIMEOUT_MS = 15000;
 let nextBridgeRequestId = 1;
 
 function sendMessageAsync(message) {
@@ -167,81 +172,72 @@ function sendMessageAsync(message) {
   });
 }
 
-function requestCaptionTracks(videoId) {
+// Sends one request to page_bridge.js (MAIN world) and waits for the matching answer.
+// Resolves with null on timeout, so callers never hang.
+function requestFromBridge(requestType, responseType, videoId, extraFields, timeoutMs) {
   return new Promise(function (resolve) {
     const requestId = nextBridgeRequestId++;
     let settled = false;
 
-    function finish(tracks) {
+    function finish(result) {
       if (settled) {
         return;
       }
       settled = true;
       clearTimeout(timer);
       window.removeEventListener("message", onMessage);
-      resolve(tracks);
+      resolve(result);
     }
 
     function onMessage(event) {
-      if (event.source !== window || !event.data || event.data.type !== CAPTION_RESPONSE_TYPE) {
+      if (event.source !== window || !event.data || event.data.type !== responseType) {
         return;
       }
       if (event.data.requestId !== requestId || event.data.videoId !== videoId) {
         return;
       }
-      finish(event.data.ok && Array.isArray(event.data.tracks) ? event.data.tracks : null);
+      finish(event.data);
     }
 
     const timer = setTimeout(function () {
       finish(null);
-    }, CAPTION_BRIDGE_TIMEOUT_MS);
+    }, timeoutMs);
 
     window.addEventListener("message", onMessage);
-    window.postMessage({ type: CAPTION_REQUEST_TYPE, requestId: requestId, videoId: videoId }, "*");
+    // Object.assign copies extraFields (e.g. the chosen track) into the message.
+    const message = Object.assign({ type: requestType, requestId: requestId, videoId: videoId }, extraFields);
+    window.postMessage(message, "*");
   });
 }
 
-async function fetchAndParseCaptionUrl(url) {
-  try {
-    const response = await fetch(url, { credentials: "include" });
-    if (!response.ok) {
-      return [];
-    }
-    const payload = await response.text();
-    if (!payload) {
-      return [];
-    }
-    return parseTranscriptPayload(payload);
-  } catch (error) {
-    return [];
-  }
-}
-
 async function fetchBrowserTranscript(videoId) {
-  const tracks = await requestCaptionTracks(videoId);
-  if (!tracks || tracks.length === 0) {
+  const tracksAnswer = await requestFromBridge(CAPTION_REQUEST_TYPE, CAPTION_RESPONSE_TYPE, videoId, {}, TRACKS_TIMEOUT_MS);
+  if (tracksAnswer === null || !tracksAnswer.ok || !Array.isArray(tracksAnswer.tracks)) {
     return null;
   }
-
-  const selectedTrack = selectCaptionTrack(tracks);
+  const selectedTrack = selectCaptionTrack(tracksAnswer.tracks);
   if (selectedTrack === null) {
+    // Video has no captions at all.
     return null;
   }
 
-  const json3Url = buildCaptionUrl(selectedTrack.baseUrl, "json3");
-  let snippets = await fetchAndParseCaptionUrl(json3Url);
-  if (snippets.length === 0 && json3Url !== selectedTrack.baseUrl) {
-    snippets = await fetchAndParseCaptionUrl(selectedTrack.baseUrl);
-  }
-  if (snippets.length === 0) {
+  // Only plain fields go through postMessage; the bridge needs nothing else to pick the track.
+  const trackFields = { languageCode: selectedTrack.languageCode, kind: selectedTrack.kind || "" };
+  const answer = await requestFromBridge(TRANSCRIPT_REQUEST_TYPE, TRANSCRIPT_RESPONSE_TYPE, videoId, { track: trackFields }, TRANSCRIPT_TIMEOUT_MS);
+  if (answer === null || !answer.ok) {
+    console.warn("[Sponsor Skip] Browser transcript failed for " + videoId, answer);
     return null;
   }
 
-  const language = shortLanguageCode(selectedTrack.languageCode);
-  if (!language) {
+  const snippets = parseTranscriptPayload(answer.payload);
+  // If the user already had captions on, the player loaded *their* track, so prefer
+  // the language the bridge saw over the one we asked for.
+  const language = shortLanguageCode(answer.language) || shortLanguageCode(selectedTrack.languageCode);
+  if (snippets.length === 0 || !language) {
+    console.warn("[Sponsor Skip] Browser transcript for " + videoId + " was empty (" + answer.source + ")");
     return null;
   }
-  return { language: language, snippets: snippets };
+  return { language: language, snippets: snippets, source: answer.source };
 }
 
 async function loadSegments(videoId) {

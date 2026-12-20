@@ -80,28 +80,6 @@ function selectCaptionTrack(captionTracks, preferredLanguages) {
   return usableTracks[0];
 }
 
-function buildCaptionUrl(baseUrl, format) {
-  if (typeof baseUrl !== "string" || !baseUrl) {
-    return "";
-  }
-  if (!format) {
-    return baseUrl;
-  }
-  try {
-    const parsed = new URL(baseUrl);
-    if (!parsed.searchParams.has("fmt")) {
-      parsed.searchParams.set("fmt", format);
-    }
-    return parsed.toString();
-  } catch (error) {
-    if (baseUrl.indexOf("fmt=") !== -1) {
-      return baseUrl;
-    }
-    const separator = baseUrl.indexOf("?") === -1 ? "?" : "&";
-    return baseUrl + separator + "fmt=" + encodeURIComponent(format);
-  }
-}
-
 function normalizeCaptionText(text) {
   if (typeof text !== "string") {
     return "";
@@ -242,6 +220,74 @@ function parseXmlTranscript(rawXml) {
   return snippets;
 }
 
+function collectTranscriptSegmentRenderers(node, result) {
+  if (!node || typeof node !== "object") {
+    return;
+  }
+  if (Array.isArray(node)) {
+    for (const item of node) {
+      collectTranscriptSegmentRenderers(item, result);
+    }
+    return;
+  }
+  if (node.transcriptSegmentRenderer && typeof node.transcriptSegmentRenderer === "object") {
+    result.push(node.transcriptSegmentRenderer);
+    return;
+  }
+  for (const key of Object.keys(node)) {
+    collectTranscriptSegmentRenderers(node[key], result);
+  }
+}
+
+function parseGetTranscriptResponse(rawJson) {
+  if (!rawJson) {
+    return [];
+  }
+  let data = rawJson;
+  if (typeof rawJson === "string") {
+    const trimmed = rawJson.trim();
+    if (!trimmed) {
+      return [];
+    }
+    data = JSON.parse(trimmed);
+  }
+
+  const renderers = [];
+  collectTranscriptSegmentRenderers(data, renderers);
+  if (renderers.length === 0) {
+    return [];
+  }
+
+  const snippets = [];
+  for (const item of renderers) {
+    const startMs = Number.parseFloat(item.startMs);
+    const endMs = Number.parseFloat(item.endMs);
+    if (!Number.isFinite(startMs) || startMs < 0) {
+      continue;
+    }
+
+    let rawText = "";
+    if (item.snippet && Array.isArray(item.snippet.runs)) {
+      for (const run of item.snippet.runs) {
+        if (run && typeof run.text === "string") {
+          rawText += run.text;
+        }
+      }
+    } else if (item.snippet && typeof item.snippet.simpleText === "string") {
+      rawText = item.snippet.simpleText;
+    }
+
+    const text = normalizeCaptionText(rawText);
+    if (!text) {
+      continue;
+    }
+    const start = startMs / 1000;
+    const duration = Number.isFinite(endMs) && endMs >= startMs ? (endMs - startMs) / 1000 : 0;
+    snippets.push({ text: text, start: start, duration: duration });
+  }
+  return snippets;
+}
+
 function parseTranscriptPayload(rawPayload) {
   if (typeof rawPayload !== "string") {
     return [];
@@ -251,7 +297,18 @@ function parseTranscriptPayload(rawPayload) {
     return [];
   }
   if (trimmed[0] === "{") {
-    return parseJson3Transcript(trimmed);
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (parsed && Array.isArray(parsed.events)) {
+        return parseJson3Transcript(parsed);
+      }
+      if (parsed && Array.isArray(parsed.actions)) {
+        return parseGetTranscriptResponse(parsed);
+      }
+    } catch (error) {
+      return [];
+    }
+    return [];
   }
   if (trimmed[0] === "<") {
     return parseXmlTranscript(trimmed);
@@ -263,9 +320,9 @@ if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     shortLanguageCode: shortLanguageCode,
     selectCaptionTrack: selectCaptionTrack,
-    buildCaptionUrl: buildCaptionUrl,
     parseJson3Transcript: parseJson3Transcript,
     parseXmlTranscript: parseXmlTranscript,
+    parseGetTranscriptResponse: parseGetTranscriptResponse,
     parseTranscriptPayload: parseTranscriptPayload,
   };
 }
