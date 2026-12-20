@@ -25,7 +25,6 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { chromium } = require("playwright");
 const { dismissConsentIfPresent, checkForCaptchaOrBlock } = require("./browser_test.js");
 const { selectCaptionTrack, parseTranscriptPayload, shortLanguageCode } = require("../extension/transcript.js");
 
@@ -298,7 +297,8 @@ async function collectVideo(page, candidate) {
 }
 
 async function collect(options) {
-  fs.mkdirSync(LIVE_DIR, { recursive: true });
+  const outputDir = options.outputDir || LIVE_DIR;
+  fs.mkdirSync(outputDir, { recursive: true });
   const done = collectedLiveIds();
   let queue = [];
   if (options.videos.length > 0) {
@@ -318,6 +318,8 @@ async function collect(options) {
     return;
   }
 
+  // Required here, not at the top: the pure helpers are used in unit tests without Playwright.
+  const { chromium } = require("playwright");
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sponsor-skip-live-"));
   const context = await chromium.launchPersistentContext(userDataDir, {
     headless: false,
@@ -360,7 +362,7 @@ async function collect(options) {
         markCandidateFailed(candidate.video_id, result.error);
       } else {
         const record = result.record;
-        fs.writeFileSync(path.join(LIVE_DIR, candidate.video_id + ".json"), JSON.stringify(record, null, 1) + "\n");
+        fs.writeFileSync(path.join(outputDir, candidate.video_id + ".json"), JSON.stringify(record, null, 1) + "\n");
         console.log(
           "  saved:",
           record.language,
@@ -403,6 +405,7 @@ function parseArgs(argv) {
     max: MAX_VIDEOS_PER_RUN,
     pauseMs: 20000,
     language: null,
+    outputDir: null,
     extensionDir: path.join(ROOT_DIR, "dist", "store"),
   };
   for (let i = 3; i < argv.length; i += 1) {
@@ -417,6 +420,10 @@ function parseArgs(argv) {
       options.pauseMs = Number(argv[++i]) * 1000;
     } else if (arg === "--language") {
       options.language = argv[++i];
+    } else if (arg === "--out-dir") {
+      // e.g. backend/data/live_reference: videos that ARE in the training/eval data,
+      // collected through the browser only to compare both caption sources directly.
+      options.outputDir = path.resolve(argv[++i]);
     } else if (arg === "--extension") {
       options.extensionDir = path.resolve(argv[++i]);
     }

@@ -1,0 +1,5 @@
+{"responseContext":{},"actions":[{"clickTrackingParams":"x","updateEngagementPanelAction":{"targetId":"engagement-panel-searchable-transcript","content":{"transcriptRenderer":{"content":{"transcriptSearchPanelRenderer":{"body":{"transcriptSegmentListRenderer":{"initialSegments":[
+{"transcriptSegmentRenderer":{"startMs":"108246","endMs":"110986","snippet":{"runs":[{"text":"and instead immortalize them in a"}]},"startTimeText":{"simpleText":"1:48"},"targetId":"a"}},
+{"transcriptSegmentRenderer":{"startMs":"110039","endMs":"113095","snippet":{"runs":[{"text":"personal photo book, which brings me to"}]},"startTimeText":{"simpleText":"1:50"},"targetId":"b"}},
+{"transcriptSegmentRenderer":{"startMs":"112148","endMs":"115099","snippet":{"runs":[{"text":"today's video sponsor, Journey Print."}]},"startTimeText":{"simpleText":"1:52"},"targetId":"c"}}
+]}}}}}}}}]}

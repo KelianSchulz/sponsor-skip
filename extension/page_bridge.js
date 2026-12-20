@@ -218,8 +218,11 @@
 
   // ---------- Network interception ----------
 
-  // videoId -> { language, payload }  (successful timedtext responses)
+  // videoId -> { language, payload, source }  (successful timedtext responses)
   const capturedTranscripts = new Map();
+  // URLs the bridge fetches itself (innertube_android baseUrls). The fetch hook sees
+  // them too; without this they were cached and later reported as "timedtext".
+  const ownRequestUrls = new Set();
   // videoId -> list of callbacks waiting for the next timedtext result (success or error)
   const pendingWaiters = new Map();
 
@@ -234,7 +237,7 @@
     }
   }
 
-  function onTimedtextResponse(url, status, payload) {
+  function onTimedtextResponse(url, status, payload, source) {
     const meta = parseTimedtextUrl(url);
     if (meta === null) {
       return;
@@ -244,7 +247,12 @@
       notifyWaiters(meta.videoId, { ok: false, status: status });
       return;
     }
-    const entry = { language: meta.language, payload: payload, isAutoTranslated: meta.isAutoTranslated };
+    const entry = {
+      language: meta.language,
+      payload: payload,
+      isAutoTranslated: meta.isAutoTranslated,
+      source: source || "timedtext",
+    };
     if (capturedTranscripts.size >= MAX_CAPTURED_VIDEOS && !capturedTranscripts.has(meta.videoId)) {
       // A Map iterates in insertion order, so the first key is the oldest.
       capturedTranscripts.delete(capturedTranscripts.keys().next().value);
@@ -262,8 +270,9 @@
         // clone(): a response body can be read only once, and the player still needs it.
         promise
           .then(function (response) {
+            const source = ownRequestUrls.has(url) ? "innertube_android" : "timedtext";
             return response.clone().text().then(function (text) {
-              onTimedtextResponse(url, response.status, text);
+              onTimedtextResponse(url, response.status, text, source);
             });
           })
           .catch(function () {});
@@ -297,7 +306,7 @@
           } catch (error) {
             text = "";
           }
-          onTimedtextResponse(url, this.status, text);
+          onTimedtextResponse(url, this.status, text, "timedtext");
         });
       }
       return originalSend.apply(this, arguments);
@@ -477,6 +486,7 @@
       return { ok: false, status: playerResult.status };
     }
     try {
+      ownRequestUrls.add(chosenTrack.baseUrl);
       const response = await fetch(chosenTrack.baseUrl, { credentials: "omit" });
       if (!response.ok) {
         return { ok: false, status: response.status };
@@ -579,6 +589,7 @@
 
     if (cached && (isSubtitlesOn(player) || !requestedLang || cached.language === requestedLang)) {
       result = { ok: true, entry: cached };
+      source = cached.source || "timedtext";
       timedtextStatus = 200;
     } else if (shouldPreferAndroidFetch(player, track)) {
       result = await fetchFromAndroidPlayer(videoId, track);
