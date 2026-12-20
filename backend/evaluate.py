@@ -162,15 +162,14 @@ def iou(first, second):
     return intersection / union
 
 
-def overshoot_metrics(detected_segments, true_segments):
-    """Return (total_overshoot_seconds, matched_detection_count) for overlapping detections.
+def matched_overshoots(detected_segments, true_segments):
+    """Return a list of overshoot values (seconds) for overlapping detections.
 
     Each detected segment that overlaps at least one true segment is paired with
     the true segment it overlaps most. Overshoot is max(0, detected.end - true.end):
     how many seconds past the real ad end the user would jump.
     """
-    overshoot_sum = 0.0
-    matched_count = 0
+    overshoots = []
     for detected_segment in detected_segments:
         best_true = None
         best_overlap = 0.0
@@ -180,9 +179,33 @@ def overshoot_metrics(detected_segments, true_segments):
                 best_overlap = overlap
                 best_true = true_segment
         if best_true is not None:
-            overshoot_sum += max(0.0, detected_segment["end"] - best_true["end"])
-            matched_count += 1
-    return overshoot_sum, matched_count
+            overshoots.append(max(0.0, detected_segment["end"] - best_true["end"]))
+    return overshoots
+
+
+def overshoot_metrics(detected_segments, true_segments):
+    """Return (total_overshoot_seconds, matched_detection_count) for overlapping detections."""
+    overshoots = matched_overshoots(detected_segments, true_segments)
+    overshoot_sum = 0.0
+    for overshoot in overshoots:
+        overshoot_sum += overshoot
+    return overshoot_sum, len(overshoots)
+
+
+def percentile_value(values, percentile):
+    """Return the linear-interpolated percentile (0–100) of values, or None if empty.
+
+    Matches numpy.percentile's default linear interpolation without pulling numpy
+    into evaluate.py.
+    """
+    if len(values) == 0:
+        return None
+    sorted_values = sorted(values)
+    position = (percentile / 100.0) * (len(sorted_values) - 1)
+    lower_index = int(position)
+    upper_index = min(lower_index + 1, len(sorted_values) - 1)
+    fraction = position - lower_index
+    return sorted_values[lower_index] + fraction * (sorted_values[upper_index] - sorted_values[lower_index])
 
 
 def count_hit_segments(detected_segments, true_segments):
@@ -255,7 +278,10 @@ def evaluate_video(detected_segments, true_segments):
     if true_seconds > 0:
         recall = overlap / true_seconds
 
-    overshoot_sum, matched_count = overshoot_metrics(detected, true)
+    overshoots = matched_overshoots(detected, true)
+    overshoot_sum = 0.0
+    for overshoot in overshoots:
+        overshoot_sum += overshoot
 
     return {
         "overlap_seconds": overlap,
@@ -267,7 +293,8 @@ def evaluate_video(detected_segments, true_segments):
         "true_segment_count": len(true),
         "hit_segment_count": count_hit_segments(detected, true),
         "overshoot_seconds": overshoot_sum,
-        "matched_segment_count": matched_count,
+        "matched_segment_count": len(overshoots),
+        "overshoots": overshoots,
     }
 
 
@@ -299,6 +326,8 @@ def summarize(video_results):
     hit_segment_sum = 0
     overshoot_sum = 0.0
     matched_segment_sum = 0
+    all_overshoots = []
+    videos_overshoot_over_10s = 0
     for result in video_results:
         precisions.append(result["precision"])
         recalls.append(result["recall"])
@@ -314,6 +343,14 @@ def summarize(video_results):
         hit_segment_sum += result["hit_segment_count"]
         overshoot_sum += result["overshoot_seconds"]
         matched_segment_sum += result["matched_segment_count"]
+        video_overshoots = result.get("overshoots", [])
+        has_large_overshoot = False
+        for overshoot in video_overshoots:
+            all_overshoots.append(overshoot)
+            if overshoot > 10.0:
+                has_large_overshoot = True
+        if has_large_overshoot:
+            videos_overshoot_over_10s += 1
 
     # Pooled = all seconds of all videos together. Unlike the per-video mean,
     # a long video weighs more, and videos without detection still count.
@@ -329,6 +366,10 @@ def summarize(video_results):
     mean_overshoot_seconds = None
     if matched_segment_sum > 0:
         mean_overshoot_seconds = overshoot_sum / matched_segment_sum
+    p90_overshoot_seconds = percentile_value(all_overshoots, 90)
+    max_overshoot_seconds = None
+    if len(all_overshoots) > 0:
+        max_overshoot_seconds = max(all_overshoots)
 
     return {
         "videos": len(video_results),
@@ -345,6 +386,9 @@ def summarize(video_results):
         "hit_segments": hit_segment_sum,
         "true_segments": true_segment_sum,
         "mean_overshoot_seconds": mean_overshoot_seconds,
+        "p90_overshoot_seconds": p90_overshoot_seconds,
+        "max_overshoot_seconds": max_overshoot_seconds,
+        "videos_overshoot_over_10s": videos_overshoot_over_10s,
     }
 
 
@@ -359,15 +403,16 @@ def format_summary_table(summary_rows):
     lines = [
         "| Language | Method | Videos | No true segment | No detection "
         "| P (mean/video) | R (mean/video) | F1 (mean/video) "
-        "| P (pooled) | R (pooled) | F1 (pooled) | Segments hit (IoU ≥ 0.5) | Overshoot (s) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| P (pooled) | R (pooled) | F1 (pooled) | Segments hit (IoU ≥ 0.5) "
+        "| Overshoot (s) | Overshoot p90 (s) | Overshoot max (s) | Videos > 10s overshoot |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for language, method_name, summary in summary_rows:
         hit_text = "{} ({}/{})".format(
             format_number(summary["hit_share"]), summary["hit_segments"], summary["true_segments"]
         )
         lines.append(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
                 language,
                 method_name,
                 summary["videos"],
@@ -381,6 +426,9 @@ def format_summary_table(summary_rows):
                 format_number(summary["pooled_f1"]),
                 hit_text,
                 format_number(summary["mean_overshoot_seconds"]),
+                format_number(summary["p90_overshoot_seconds"]),
+                format_number(summary["max_overshoot_seconds"]),
+                summary["videos_overshoot_over_10s"],
             )
         )
     return "\n".join(lines)
