@@ -1,25 +1,115 @@
-// Background service worker: the only part of the extension that talks to the backend.
-// Content scripts run in youtube.com's context, so a fetch to localhost from there
-// would be blocked by Chrome (CORS / Private Network Access). The service worker
-// runs in the extension's own context and is allowed to via "host_permissions".
-const BACKEND_URL = "http://localhost:8000";
-// Which detector the backend should use: "auto", "ml", "embed" or "keyword".
-// "auto" lets the backend pick the best detector for the transcript language.
-// Change this one line to force one detector.
-const DETECTION_METHOD = "auto";
+// Background service worker: runs in-browser sponsor detection (or talks to the
+// local dev backend when USE_LOCAL_BACKEND is enabled) and caches results in
+// chrome.storage.local.
+importScripts("detector.js");
 
-async function fetchSegments(videoId) {
-  // encodeURIComponent makes sure odd characters in the id cannot break the URL.
+const BACKEND_URL = "http://localhost:8000";
+const DETECTION_METHOD = "auto";
+// Set to true in the dev build to use the local FastAPI backend first and fall
+// back to in-browser detection; the store build sets this to false.
+const USE_LOCAL_BACKEND = false;
+const CACHE_PREFIX = "segcache:";
+const MAX_CACHED_VIDEOS = 200;
+
+let mlModelPromise = null;
+
+async function getMlModel() {
+  if (mlModelPromise === null) {
+    mlModelPromise = fetch(chrome.runtime.getURL("models/ml-v5.json"))
+      .then(function (response) {
+        if (!response.ok) {
+          throw new Error("Failed to load ml-v5.json: " + response.status);
+        }
+        return response.json();
+      })
+      .catch(function (error) {
+        console.warn("[Sponsor Skip] Could not load ml-v5.json, using keyword fallback", error);
+        mlModelPromise = null;
+        return null;
+      });
+  }
+  return mlModelPromise;
+}
+
+function expectedLocalMethod(language) {
+  return selectMethodForLanguage(language) === "ml" ? "ml-v5" : KEYWORD_METHOD_NAME;
+}
+
+async function getCachedResult(videoId, language) {
+  if (!chrome.storage || !chrome.storage.local) {
+    return null;
+  }
+  const key = CACHE_PREFIX + videoId;
+  const stored = await chrome.storage.local.get(key);
+  const entry = stored[key];
+  if (!entry || !Array.isArray(entry.segments)) {
+    return null;
+  }
+  if (language && entry.method !== expectedLocalMethod(language)) {
+    return null;
+  }
+  return entry;
+}
+
+async function setCachedResult(videoId, method, language, segments) {
+  if (!chrome.storage || !chrome.storage.local) {
+    return;
+  }
+  const key = CACHE_PREFIX + videoId;
+  await chrome.storage.local.set({
+    [key]: {
+      method: method,
+      language: language || null,
+      segments: segments,
+      cachedAt: Date.now(),
+    },
+  });
+
+  // Prune oldest cache entries if we exceed MAX_CACHED_VIDEOS.
+  const all = await chrome.storage.local.get(null);
+  const cacheEntries = [];
+  for (const [k, v] of Object.entries(all)) {
+    if (k.startsWith(CACHE_PREFIX)) {
+      cacheEntries.push({ key: k, cachedAt: (v && v.cachedAt) || 0 });
+    }
+  }
+  if (cacheEntries.length > MAX_CACHED_VIDEOS) {
+    cacheEntries.sort(function (a, b) {
+      return a.cachedAt - b.cachedAt;
+    });
+    const toRemove = cacheEntries.slice(0, cacheEntries.length - MAX_CACHED_VIDEOS).map(function (e) {
+      return e.key;
+    });
+    await chrome.storage.local.remove(toRemove);
+  }
+}
+
+async function detectLocally(videoId, language, snippets) {
+  const cached = await getCachedResult(videoId, language);
+  if (cached !== null) {
+    return { method: cached.method, segments: cached.segments, cached: true };
+  }
+
+  let mlModel = null;
+  if (selectMethodForLanguage(language) === "ml") {
+    mlModel = await getMlModel();
+  }
+  const result = detectSegmentsLocal(snippets, language, mlModel);
+  await setCachedResult(videoId, result.method, language, result.segments);
+  return { method: result.method, segments: result.segments, cached: false };
+}
+
+async function fetchSegmentsFromBackend(videoId) {
   const url = BACKEND_URL + "/segments/" + encodeURIComponent(videoId) + "?method=" + DETECTION_METHOD;
   const response = await fetch(url);
   if (!response.ok) {
     throw new Error("Backend answered with status " + response.status);
   }
   const data = await response.json();
-  return data.segments;
+  return { method: data.method, segments: data.segments };
 }
 
-async function postTranscriptSegments(videoId, language, snippets) {
+async function postTranscriptToBackend(videoId, language, snippets) {
   const url = BACKEND_URL + "/segments?method=" + DETECTION_METHOD;
   const response = await fetch(url, {
     method: "POST",
@@ -34,27 +124,46 @@ async function postTranscriptSegments(videoId, language, snippets) {
     throw new Error("Backend answered with status " + response.status);
   }
   const data = await response.json();
-  return data.segments;
+  return { method: data.method, segments: data.segments };
 }
 
 chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   if (message.type === "getSegments") {
-    fetchSegments(message.videoId)
-      .then(function (segments) {
-        sendResponse({ ok: true, segments: segments });
+    if (!USE_LOCAL_BACKEND) {
+      getCachedResult(message.videoId, null)
+        .then(function (cached) {
+          if (cached !== null) {
+            sendResponse({ ok: true, method: cached.method, segments: cached.segments, cached: true });
+          } else {
+            sendResponse({ ok: false, error: "Backend disabled and no cached segments" });
+          }
+        })
+        .catch(function (error) {
+          sendResponse({ ok: false, error: String(error) });
+        });
+      return true;
+    }
+
+    fetchSegmentsFromBackend(message.videoId)
+      .then(function (res) {
+        sendResponse({ ok: true, method: res.method, segments: res.segments });
       })
       .catch(function (error) {
         sendResponse({ ok: false, error: String(error) });
       });
-    // Returning true tells Chrome "I will call sendResponse later" (after the fetch).
-    // Without it, the message channel would close immediately and the answer gets lost.
     return true;
   }
 
   if (message.type === "detectSegmentsFromTranscript") {
-    postTranscriptSegments(message.videoId, message.language, message.snippets)
-      .then(function (segments) {
-        sendResponse({ ok: true, segments: segments });
+    const handle = USE_LOCAL_BACKEND
+      ? postTranscriptToBackend(message.videoId, message.language, message.snippets).catch(function () {
+          return detectLocally(message.videoId, message.language, message.snippets);
+        })
+      : detectLocally(message.videoId, message.language, message.snippets);
+
+    handle
+      .then(function (res) {
+        sendResponse({ ok: true, method: res.method, segments: res.segments, cached: Boolean(res.cached) });
       })
       .catch(function (error) {
         sendResponse({ ok: false, error: String(error) });
