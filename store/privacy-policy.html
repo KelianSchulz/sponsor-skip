@@ -1,0 +1,45 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Privacy Policy — Sponsor Skip</title>
+  <style>
+    body {
+      max-width: 720px;
+      margin: 40px auto;
+      padding: 0 20px;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      line-height: 1.6;
+      color: #0f172a;
+    }
+    h1, h2 { color: #0f172a; }
+    code { background: #f1f5f9; padding: 2px 5px; border-radius: 4px; }
+    .meta { color: #64748b; font-size: 0.9rem; }
+  </style>
+</head>
+<body>
+  <h1>Privacy Policy — Sponsor Skip</h1>
+  <p class="meta">Last updated: 2026-12-20</p>
+
+  <h2>Summary</h2>
+  <p><strong>Sponsor Skip does not collect, store, transmit, or sell any personal data or browsing data.</strong> Everything runs 100% locally in your Chrome browser.</p>
+
+  <h2>What the extension accesses and why</h2>
+  <ul>
+    <li><strong>YouTube watch pages (<code>https://www.youtube.com/*</code>):</strong> Sponsor Skip reads the captions/transcript of the YouTube video you are currently watching in order to detect sponsor segments and display the "Skip sponsor" button in the player.</li>
+    <li><strong>Local browser storage (<code>chrome.storage.local</code>):</strong> Sponsor Skip stores your on/off preference and a local cache of detected <code>{start, end}</code> timestamps (up to 200 recent videos) on your own device so the same video does not need to be re-analyzed on reload.</li>
+    <li><strong>Active tab URL (<code>activeTab</code>):</strong> Used only when you click the extension icon to open the popup, so the popup can display the detected segments for the current YouTube video.</li>
+  </ul>
+
+  <h2>What Sponsor Skip does NOT do</h2>
+  <ul>
+    <li><strong>No external servers:</strong> The Store version makes zero network requests to any backend or third-party API.</li>
+    <li><strong>No tracking or analytics:</strong> No cookies, no telemetry, no crash reporting, no fingerprinting.</li>
+    <li><strong>No data sharing:</strong> No data is ever sold, transferred, or shared with third parties.</li>
+  </ul>
+
+  <h2>Contact &amp; Source Code</h2>
+  <p>Sponsor Skip is an open-source, non-commercial project: <a href="https://github.com/KelianSchulz/sponsor-skip">github.com/KelianSchulz/sponsor-skip</a></p>
+</body>
+</html>
