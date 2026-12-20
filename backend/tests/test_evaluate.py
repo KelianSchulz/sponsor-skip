@@ -584,3 +584,45 @@ def test_main_uses_given_model_file_and_restores_the_loaded_one(tmp_path, monkey
 
     assert seen_models == [{"threshold": 0.9, "name": "old"}]
     assert evaluate.embed_detector._loaded_model == "current model"
+
+
+def test_signed_boundary_errors_negative_means_too_early():
+    true_segments = [{"start": 108.0, "end": 185.0}]
+    # Like 1RsKsEpUH3c: one detection starts far too early and stops right after the announcement.
+    detected = [{"start": 51.0, "end": 113.0}, {"start": 139.0, "end": 206.0}]
+    start_errors, end_errors = evaluate.signed_boundary_errors(detected, true_segments)
+    assert start_errors == [-57.0, 31.0]
+    assert end_errors == [-72.0, 21.0]
+
+
+def test_count_detections_outside_uses_nearest_true_segment():
+    true_segments = [{"start": 100.0, "end": 150.0}, {"start": 500.0, "end": 550.0}]
+    detected = [
+        {"start": 60.0, "end": 95.0},  # completely before the first ad
+        {"start": 120.0, "end": 140.0},  # overlaps: not counted
+        {"start": 160.0, "end": 170.0},  # completely after the first ad (nearest)
+        {"start": 480.0, "end": 490.0},  # completely before the second ad (nearest)
+    ]
+    assert evaluate.count_detections_outside(detected, true_segments) == (2, 1)
+    assert evaluate.count_detections_outside(detected, []) == (0, 0)
+
+
+def test_summarize_reports_boundary_errors_and_outside_shares():
+    true_segments = [{"start": 100.0, "end": 150.0}]
+    results = [
+        evaluate.evaluate_video([{"start": 90.0, "end": 155.0}, {"start": 20.0, "end": 40.0}], true_segments),
+        evaluate.evaluate_video([{"start": 110.0, "end": 145.0}], true_segments),
+        # Ad-free video: its detection must not count in the before/after shares.
+        evaluate.evaluate_video([{"start": 10.0, "end": 30.0}], []),
+    ]
+    summary = evaluate.summarize(results)
+    assert summary["matched_detections"] == 2
+    assert summary["mean_start_error_seconds"] == 0.0
+    assert summary["mean_end_error_seconds"] == 0.0
+    assert summary["p90_end_error_seconds"] == pytest.approx(4.0)
+    assert summary["p10_start_error_seconds"] == pytest.approx(-8.0)
+    assert summary["detected_segments_in_ad_videos"] == 3
+    assert summary["share_completely_before"] == pytest.approx(1 / 3)
+    assert summary["share_completely_after"] == 0.0
+    table = evaluate.format_boundary_table([("en", "ml", summary)])
+    assert "| en | ml | 2 |" in table
