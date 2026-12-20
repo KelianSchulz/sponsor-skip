@@ -7,7 +7,7 @@ import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 4
+DETECTOR_VERSION = 5
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
 
 # All lowercase, because we compare against the lowercased snippet text.
@@ -74,10 +74,10 @@ MAX_GAP_SECONDS = 90
 MIN_HITS = 1
 
 # Keywords usually sit at the start of a read ("this video is sponsored by"),
-# and the read goes on after the last keyword. So the segment is extended a
-# little before the first hit and more after the last one.
+# and the read goes on after the last keyword. Calibrated on EN validation + de_calib
+# to 15 s (down from 30 s in v4) so skipping rarely overshoots into real content.
 PADDING_BEFORE_SECONDS = 5
-PADDING_AFTER_SECONDS = 30
+PADDING_AFTER_SECONDS = 15
 
 
 def snippet_contains_keyword(text):

@@ -162,6 +162,29 @@ def iou(first, second):
     return intersection / union
 
 
+def overshoot_metrics(detected_segments, true_segments):
+    """Return (total_overshoot_seconds, matched_detection_count) for overlapping detections.
+
+    Each detected segment that overlaps at least one true segment is paired with
+    the true segment it overlaps most. Overshoot is max(0, detected.end - true.end):
+    how many seconds past the real ad end the user would jump.
+    """
+    overshoot_sum = 0.0
+    matched_count = 0
+    for detected_segment in detected_segments:
+        best_true = None
+        best_overlap = 0.0
+        for true_segment in true_segments:
+            overlap = interval_overlap(detected_segment, true_segment)
+            if overlap > best_overlap:
+                best_overlap = overlap
+                best_true = true_segment
+        if best_true is not None:
+            overshoot_sum += max(0.0, detected_segment["end"] - best_true["end"])
+            matched_count += 1
+    return overshoot_sum, matched_count
+
+
 def count_hit_segments(detected_segments, true_segments):
     """Number of true segments whose best-matching detected segment has IoU >= IOU_HIT_THRESHOLD.
 
@@ -232,6 +255,8 @@ def evaluate_video(detected_segments, true_segments):
     if true_seconds > 0:
         recall = overlap / true_seconds
 
+    overshoot_sum, matched_count = overshoot_metrics(detected, true)
+
     return {
         "overlap_seconds": overlap,
         "detected_seconds": detected_seconds,
@@ -241,6 +266,8 @@ def evaluate_video(detected_segments, true_segments):
         "f1": f1_score(precision, recall),
         "true_segment_count": len(true),
         "hit_segment_count": count_hit_segments(detected, true),
+        "overshoot_seconds": overshoot_sum,
+        "matched_segment_count": matched_count,
     }
 
 
@@ -270,6 +297,8 @@ def summarize(video_results):
     true_sum = 0.0
     true_segment_sum = 0
     hit_segment_sum = 0
+    overshoot_sum = 0.0
+    matched_segment_sum = 0
     for result in video_results:
         precisions.append(result["precision"])
         recalls.append(result["recall"])
@@ -283,6 +312,8 @@ def summarize(video_results):
         true_sum += result["true_seconds"]
         true_segment_sum += result["true_segment_count"]
         hit_segment_sum += result["hit_segment_count"]
+        overshoot_sum += result["overshoot_seconds"]
+        matched_segment_sum += result["matched_segment_count"]
 
     # Pooled = all seconds of all videos together. Unlike the per-video mean,
     # a long video weighs more, and videos without detection still count.
@@ -295,6 +326,9 @@ def summarize(video_results):
     hit_share = None
     if true_segment_sum > 0:
         hit_share = hit_segment_sum / true_segment_sum
+    mean_overshoot_seconds = None
+    if matched_segment_sum > 0:
+        mean_overshoot_seconds = overshoot_sum / matched_segment_sum
 
     return {
         "videos": len(video_results),
@@ -310,6 +344,7 @@ def summarize(video_results):
         "hit_share": hit_share,
         "hit_segments": hit_segment_sum,
         "true_segments": true_segment_sum,
+        "mean_overshoot_seconds": mean_overshoot_seconds,
     }
 
 
@@ -324,15 +359,15 @@ def format_summary_table(summary_rows):
     lines = [
         "| Language | Method | Videos | No true segment | No detection "
         "| P (mean/video) | R (mean/video) | F1 (mean/video) "
-        "| P (pooled) | R (pooled) | F1 (pooled) | Segments hit (IoU ≥ 0.5) |",
-        "|---|---|---|---|---|---|---|---|---|---|---|---|",
+        "| P (pooled) | R (pooled) | F1 (pooled) | Segments hit (IoU ≥ 0.5) | Overshoot (s) |",
+        "|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     ]
     for language, method_name, summary in summary_rows:
         hit_text = "{} ({}/{})".format(
             format_number(summary["hit_share"]), summary["hit_segments"], summary["true_segments"]
         )
         lines.append(
-            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
+            "| {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} | {} |".format(
                 language,
                 method_name,
                 summary["videos"],
@@ -345,6 +380,7 @@ def format_summary_table(summary_rows):
                 format_number(summary["pooled_recall"]),
                 format_number(summary["pooled_f1"]),
                 hit_text,
+                format_number(summary["mean_overshoot_seconds"]),
             )
         )
     return "\n".join(lines)

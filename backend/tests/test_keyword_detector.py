@@ -20,8 +20,8 @@ def test_two_close_hits_become_one_segment():
 
     segments = keyword_detector.detect_segments(snippets)
 
-    # First hit (60) minus 5 s padding to end of the last hit (90 + 4) plus 30 s padding.
-    assert segments == [{"start": 55.0, "end": 124.0}]
+    # First hit (60) minus 5 s padding to end of the last hit (90 + 4) plus 15 s padding.
+    assert segments == [{"start": 55.0, "end": 109.0}]
 
 
 def test_single_hit_becomes_a_padded_segment():
@@ -31,13 +31,13 @@ def test_single_hit_becomes_a_padded_segment():
         make_snippet("check the link in the description", 300.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 295.0, "end": 334.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 295.0, "end": 319.0}]
 
 
 def test_padding_does_not_start_before_the_video():
     snippets = [make_snippet("sponsored by Acme", 2.0)]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 0, "end": 36.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 0, "end": 21.0}]
 
 
 def test_hits_far_apart_are_not_merged():
@@ -48,8 +48,8 @@ def test_hits_far_apart_are_not_merged():
     ]
 
     assert keyword_detector.detect_segments(snippets) == [
-        {"start": 5.0, "end": 44.0},
-        {"start": 495.0, "end": 534.0},
+        {"start": 5.0, "end": 29.0},
+        {"start": 495.0, "end": 519.0},
     ]
 
 
@@ -65,8 +65,8 @@ def test_two_separate_sponsor_blocks():
     segments = keyword_detector.detect_segments(snippets)
 
     assert segments == [
-        {"start": 5.0, "end": 54.0},
-        {"start": 595.0, "end": 644.0},
+        {"start": 5.0, "end": 39.0},
+        {"start": 595.0, "end": 629.0},
     ]
 
 
@@ -76,7 +76,7 @@ def test_keywords_are_case_insensitive():
         make_snippet("Use Code ACME", 20.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 5.0, "end": 54.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 5.0, "end": 39.0}]
 
 
 def test_empty_transcript():
@@ -91,7 +91,7 @@ def test_german_sponsor_read_is_detected():
         make_snippet("so, zurück zum motor", 120.0),
     ]
 
-    assert keyword_detector.detect_segments(snippets) == [{"start": 55.0, "end": 104.0}]
+    assert keyword_detector.detect_segments(snippets) == [{"start": 55.0, "end": 89.0}]
 
 
 def test_new_german_phrases_are_keywords():

@@ -14,7 +14,7 @@ import segment_merging
 # (more data, new features, new parameters). The cache key (METHOD_NAME) and the
 # model file name (MODEL_PATH) are both built from it, so a new version never
 # gets cached results of the old one. train_model.py reminds you of this.
-DETECTOR_VERSION = 4
+DETECTOR_VERSION = 5
 METHOD_NAME = "ml-v" + str(DETECTOR_VERSION)
 
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")
@@ -33,6 +33,10 @@ MAX_GAP_SECONDS = 10
 # Same limit as for the training labels (collect_dataset.py): shorter blocks are
 # almost always single false alarms, not a real sponsor read.
 MIN_SEGMENT_SECONDS = 10
+
+# Pull the detected end back slightly (calibrated on EN validation split) because
+# the 2-snippet context window and trailing snippet duration can push it past the ad.
+END_OFFSET_SECONDS = 4
 
 # Loaded on first use and then kept, so the file is not read on every request.
 _loaded_model = None
@@ -85,5 +89,10 @@ def detect_segments(snippets):
     # predict_proba returns one row per text: [probability "no sponsor", probability "sponsor"].
     probabilities = model.predict_proba(texts)
     return segment_merging.segments_from_probabilities(
-        snippets, probabilities, SPONSOR_THRESHOLD, MAX_GAP_SECONDS, MIN_SEGMENT_SECONDS
+        snippets,
+        probabilities,
+        SPONSOR_THRESHOLD,
+        MAX_GAP_SECONDS,
+        MIN_SEGMENT_SECONDS,
+        END_OFFSET_SECONDS,
     )

@@ -63,7 +63,14 @@ def make_timed_snippets(texts_with_start):
 
 def test_block_of_sponsor_snippets_becomes_one_segment(fake_model):
     snippets = make_timed_snippets(
-        [("intro", 0.0), ("sponsor one", 60.0), ("sponsor two", 64.0), ("sponsor three", 68.0), ("outro", 80.0)]
+        [
+            ("intro", 0.0),
+            ("sponsor one", 60.0),
+            ("sponsor two", 64.0),
+            ("sponsor three", 68.0),
+            ("sponsor four", 72.0),
+            ("outro", 80.0),
+        ]
     )
 
     assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 72.0}]
@@ -77,7 +84,9 @@ def test_short_single_hit_is_dropped(fake_model):
 
 def test_missed_snippet_inside_block_is_bridged(fake_model):
     # "product talk" at 64 s is not a hit, but the gap (64–68 s) is below 10 s.
-    snippets = make_timed_snippets([("sponsor one", 60.0), ("product talk", 64.0), ("sponsor two", 68.0)])
+    snippets = make_timed_snippets(
+        [("sponsor one", 60.0), ("product talk", 64.0), ("sponsor two", 68.0), ("sponsor three", 72.0)]
+    )
 
     assert ml_detector.detect_segments(snippets) == [{"start": 60.0, "end": 72.0}]
 

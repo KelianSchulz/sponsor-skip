@@ -200,6 +200,27 @@ def test_summary_table_has_header_and_one_row_per_entry():
     lines = table.splitlines()
     assert len(lines) == 3
     assert lines[2].startswith("| de | embed | 1 | 0 | 1 | – | 0.00 | 0.00 |")
+    assert "Overshoot (s)" in lines[0]
+
+
+def test_overshoot_metrics_measures_only_positive_end_overshoot():
+    # First detection ends 12 s after true end; second ends 5 s before true end (0 overshoot).
+    # Unmatched false alarm (200-220) is ignored.
+    overshoot_sum, matched = evaluate.overshoot_metrics(
+        [segment(10, 62), segment(100, 145), segment(200, 220)],
+        [segment(15, 50), segment(100, 150)],
+    )
+    assert matched == 2
+    assert overshoot_sum == 12.0
+
+
+def test_summarize_mean_overshoot_seconds():
+    v1 = evaluate.evaluate_video([segment(10, 60)], [segment(15, 50)])  # 10s overshoot
+    v2 = evaluate.evaluate_video([segment(100, 140)], [segment(100, 150)])  # 0s overshoot
+    v3 = evaluate.evaluate_video([], [segment(0, 20)])  # no match
+
+    summary = evaluate.summarize([v1, v2, v3])
+    assert summary["mean_overshoot_seconds"] == pytest.approx(5.0)
 
 
 # --- run_detector ---
