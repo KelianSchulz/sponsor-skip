@@ -22,7 +22,7 @@ import segment_merging
 
 # Own version, independent of ml_detector. Bump it for every newly trained
 # classifier or a different embedding model; cache key and file name follow.
-DETECTOR_VERSION = 4
+DETECTOR_VERSION = 5
 METHOD_NAME = "embed-v" + str(DETECTOR_VERSION)
 
 # Only the small Logistic Regression and its threshold are saved here (and
@@ -38,6 +38,9 @@ EMBEDDING_MODEL_NAME = "sentence-transformers/paraphrase-multilingual-MiniLM-L12
 
 # How many texts the model encodes at once. Larger is faster but needs more memory.
 EMBEDDING_BATCH_SIZE = 64
+
+# Pull the detected end back slightly (calibrated on de_calib) to reduce overshoot.
+END_OFFSET_SECONDS = 3
 
 # Both loaded on first use and then kept, like the model in ml_detector.
 _embedding_model = None
@@ -118,4 +121,5 @@ def detect_segments(snippets, language=None):
         threshold_for_language(model, language),
         ml_detector.MAX_GAP_SECONDS,
         ml_detector.MIN_SEGMENT_SECONDS,
+        END_OFFSET_SECONDS,
     )

@@ -42,13 +42,17 @@ def cluster_to_segment(cluster):
     }
 
 
-def segments_from_probabilities(snippets, probabilities, threshold, max_gap_seconds, min_segment_seconds):
+def segments_from_probabilities(
+    snippets, probabilities, threshold, max_gap_seconds, min_segment_seconds, end_offset_seconds=0
+):
     """Turn per-snippet classifier output into {"start", "end"} segments.
 
     probabilities is what predict_proba returns: one row per snippet,
     [probability "no sponsor", probability "sponsor"]. Shared by the ml and the
     embed detector, so both build segments in exactly the same way and a
     comparison only measures the difference in the classifier.
+    end_offset_seconds: subtract this many seconds from the detected end so
+    skipping does not overshoot into real content.
     """
     sponsor_snippets = []
     for index in range(len(snippets)):
@@ -60,6 +64,11 @@ def segments_from_probabilities(snippets, probabilities, threshold, max_gap_seco
     segments = []
     for cluster in clusters:
         segment = cluster_to_segment(cluster)
+        if end_offset_seconds > 0:
+            segment = {
+                "start": segment["start"],
+                "end": max(segment["start"], segment["end"] - end_offset_seconds),
+            }
         # Shorter blocks are almost always single false alarms, not a sponsor read.
         if segment["end"] - segment["start"] < min_segment_seconds:
             continue

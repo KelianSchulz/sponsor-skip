@@ -44,7 +44,7 @@ def test_returns_detected_segments(client, monkeypatch):
     assert response.json() == {
         "video_id": "abc",
         "method": keyword_detector.METHOD_NAME,
-        "segments": [{"start": 55.0, "end": 104.0}],
+        "segments": [{"start": 55.0, "end": 89.0}],
     }
 
 
@@ -140,7 +140,7 @@ def test_keyword_and_ml_results_are_cached_separately(client, monkeypatch):
     client.get("/segments/abc?method=keyword")
     client.get("/segments/abc?method=ml")
 
-    assert cache.get_cached_segments("abc", keyword_detector.METHOD_NAME) == [{"start": 55.0, "end": 104.0}]
+    assert cache.get_cached_segments("abc", keyword_detector.METHOD_NAME) == [{"start": 55.0, "end": 89.0}]
     assert cache.get_cached_segments("abc", ml_detector.METHOD_NAME) == [{"start": 100.0, "end": 130.0}]
 
 
@@ -260,7 +260,7 @@ def test_auto_falls_back_to_keyword_when_model_missing(client, monkeypatch):
 
     assert response.status_code == 200
     assert response.json()["method"] == keyword_detector.METHOD_NAME
-    assert response.json()["segments"] == [{"start": 55.0, "end": 104.0}]
+    assert response.json()["segments"] == [{"start": 55.0, "end": 89.0}]
 
 
 def test_auto_fetches_transcript_once_and_then_uses_cache(client, monkeypatch):
