@@ -58,13 +58,13 @@ test("selectMethodForLanguage routes en to ml and others appropriately", () => {
   assert.equal(detector.selectMethodForLanguage("fr"), "keyword");
 });
 
-test("ml-v6.json exists, is under 5 MB, and detects a sponsor block without right-edge overshoot", () => {
-  const modelPath = path.resolve(__dirname, "..", "models", "ml-v6.json");
+test("ml-v7.json exists, is under 5 MB, and detects a sponsor block without right-edge overshoot", () => {
+  const modelPath = path.resolve(__dirname, "..", "models", "ml-v7.json");
   const stat = fs.statSync(modelPath);
-  assert.ok(stat.size < 5 * 1024 * 1024, `Expected ml-v6.json < 5 MB, got ${stat.size}`);
+  assert.ok(stat.size < 5 * 1024 * 1024, `Expected ml-v7.json < 5 MB, got ${stat.size}`);
 
   const model = JSON.parse(fs.readFileSync(modelPath, "utf8"));
-  assert.equal(model.method, "ml-v6");
+  assert.equal(model.method, "ml-v7");
   assert.equal(model.end_offset_seconds, 2);
   assert.equal(model.max_snippet_duration, 4);
   assert.equal(model.right_trim_threshold, 0.3);
@@ -87,7 +87,7 @@ test("ml-v6.json exists, is under 5 MB, and detects a sponsor block without righ
   assert.ok(segments[0].end >= 68 && segments[0].end <= 80);
 });
 
-test("Python-to-JS parity for keyword-v6 across EN, DE, negations, stops, and duration caps", () => {
+test("Python-to-JS parity for keyword-v7 across EN, DE, negations, stops, and duration caps", () => {
   const pythonBin = path.resolve(__dirname, "..", "..", "backend", ".venv", "bin", "python");
   if (!fs.existsSync(pythonBin)) {
     return;
@@ -140,4 +140,87 @@ test("Python-to-JS parity for keyword-v6 across EN, DE, negations, stops, and du
     const jsResult = detector.keywordDetectSegments(cases[i]);
     assert.deepEqual(jsResult, pythonResults[i], `Mismatch on parity case ${i}`);
   }
+});
+
+// v7 parity on REAL captions: every live video (backend/data/eval/live, gitignored, so
+// this runs only where the live set was collected) plus the reference videos and a few
+// hand-made edge cases. Python and JavaScript must agree exactly on the anchor hits, the
+// keyword segments and the anchor-adjusted segments.
+test("Python-to-JS parity for v7 normalization, anchors and anchor boundaries", () => {
+  const rootDir = path.resolve(__dirname, "..", "..");
+  const pythonBin = path.join(rootDir, "backend", ".venv", "bin", "python");
+  if (!fs.existsSync(pythonBin)) {
+    return;
+  }
+  const cases = [
+    [
+      makeSnippet("Außerdem stecken da noch ganz viele andere&nbsp;&nbsp;", 50.64, 0),
+      makeSnippet("today&amp;#39;s video sponsor, Journey Print.", 112.1, 3),
+      makeSnippet("klickt dafür auf den Link in meiner", 179.8, 3.2),
+      makeSnippet("Beschreibung und beeilt euch", 181.1, 4.1),
+    ],
+  ];
+  for (const folder of ["eval/live", "live_reference"]) {
+    const dir = path.join(rootDir, "backend", "data", folder);
+    if (!fs.existsSync(dir)) {
+      continue;
+    }
+    for (const name of fs.readdirSync(dir).sort()) {
+      if (name.endsWith(".json")) {
+        cases.push(JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")).snippets);
+      }
+    }
+  }
+  // Fixed fake classifier segments, so only the anchor rules are compared (the pruned
+  // browser model differs slightly from the full Python model by design).
+  const fakeSegments = [
+    { start: 40, end: 115 },
+    { start: 300, end: 330 },
+  ];
+
+  const pyOutput = execFileSync(
+    pythonBin,
+    [
+      "-c",
+      [
+        "import json, sys",
+        "sys.path.insert(0, 'backend')",
+        "import keyword_detector, anchor_boundaries, caption_text",
+        "data = json.loads(sys.stdin.read())",
+        "out = []",
+        "for snippets in data['cases']:",
+        "    hits = keyword_detector.find_anchor_hits(snippets)",
+        "    out.append({'texts': [caption_text.normalize_caption_text(s['text']) for s in snippets], 'hits': [list(h) for h in hits], 'keyword': keyword_detector.detect_segments(snippets), 'anchored': anchor_boundaries.adjust_segments_with_anchors(snippets, data['fake'], hits)})",
+        "print(json.dumps(out))",
+      ].join("\n"),
+    ],
+    { cwd: rootDir, input: JSON.stringify({ cases: cases, fake: fakeSegments }), encoding: "utf8", maxBuffer: 256 * 1024 * 1024 }
+  );
+  const pythonResults = JSON.parse(pyOutput);
+  for (let i = 0; i < cases.length; i += 1) {
+    const snippets = cases[i];
+    const texts = snippets.map((snippet) => detector.normalizeCaptionText(snippet.text));
+    const hits = detector.findAnchorHits(snippets);
+    assert.deepEqual(texts, pythonResults[i].texts, `normalized text mismatch in case ${i}`);
+    assert.deepEqual(hits, pythonResults[i].hits, `anchor hits mismatch in case ${i}`);
+    assert.deepEqual(detector.keywordDetectSegments(snippets), pythonResults[i].keyword, `keyword mismatch in case ${i}`);
+    assert.deepEqual(
+      detector.adjustSegmentsWithAnchors(snippets, fakeSegments, hits),
+      pythonResults[i].anchored,
+      `anchor boundary mismatch in case ${i}`
+    );
+  }
+});
+
+test("Python and JS use the same v7 anchor pattern strings", () => {
+  const pythonBin = path.resolve(__dirname, "..", "..", "backend", ".venv", "bin", "python");
+  if (!fs.existsSync(pythonBin)) {
+    return;
+  }
+  const pyOutput = execFileSync(
+    pythonBin,
+    ["-c", "import json, sys; sys.path.insert(0, 'backend'); import keyword_detector as k; print(json.dumps([k.INTRO_PATTERNS, k.CTA_PATTERNS, k.WEAK_PATTERNS]))"],
+    { cwd: path.resolve(__dirname, "..", ".."), encoding: "utf8" }
+  );
+  assert.deepEqual(JSON.parse(pyOutput), [detector.INTRO_PATTERNS, detector.CTA_PATTERNS, detector.WEAK_PATTERNS]);
 });

@@ -95,12 +95,29 @@ def summarize_method(videos, detect_function):
     return evaluate.summarize(video_results)
 
 
-def compare_on(label, videos, language, versions, ml_model, embed_model):
-    """One row per (version, method). versions: list of (version_name, keyword, ml, embed) modules."""
+def load_old_shipped_model(commit, old_module, temp_dir):
+    """The model file the old version shipped with (e.g. models/ml-v6.joblib in that commit), or None."""
+    relative_path = "backend/models/" + old_module.METHOD_NAME + ".joblib"
+    result = subprocess.run(["git", "show", commit + ":" + relative_path], cwd=BACKEND_DIR, capture_output=True)
+    if result.returncode != 0:
+        return None
+    model_file = Path(temp_dir) / (old_module.METHOD_NAME + ".joblib")
+    model_file.write_bytes(result.stdout)
+    return joblib.load(model_file)
+
+
+def compare_on(label, videos, language, versions, ml_model, embed_model, ml_model_by_version=None):
+    """One row per (version, method). versions: list of (version_name, keyword, ml, embed) modules.
+
+    ml_model_by_version: optional {version_name: model}, so each version runs with the model
+    it shipped with (only for sets that use the shipped models).
+    """
     rows = []
     for version_name, keyword_module, ml_module, embed_module in versions:
         # The detectors only read their model file while _loaded_model is None.
         ml_module._loaded_model = ml_model
+        if ml_model_by_version is not None and ml_model_by_version.get(version_name) is not None:
+            ml_module._loaded_model = ml_model_by_version[version_name]
         embed_module._loaded_model = embed_model
 
         # Default arguments bind the current modules (a closure would see the last loop value).
@@ -170,12 +187,22 @@ def main():
             (arguments.old_label, keyword_old, ml_old, embed_old),
             ("new", keyword_detector, ml_detector, embed_detector),
         ]
+        # de_calib and live_calib use the shipped models: each version with its own ml file.
+        shipped_ml_by_version = {
+            arguments.old_label: load_old_shipped_model(arguments.old_commit, ml_old, old_dir),
+            "new": shipped_ml_model,
+        }
         rows = []
         rows.extend(compare_on("en_val", validation_videos, "en", versions, fit_ml_model, fit_embed_model))
-        rows.extend(compare_on("de_calib", de_calib_videos, "de", versions, shipped_ml_model, shipped_embed_model))
+        rows.extend(
+            compare_on("de_calib", de_calib_videos, "de", versions, shipped_ml_model, shipped_embed_model, shipped_ml_by_version)
+        )
         if len(live_calibration_videos) > 0:
             rows.extend(
-                compare_on("live_calib", live_calibration_videos, "", versions, shipped_ml_model, shipped_embed_model)
+                compare_on(
+                    "live_calib", live_calibration_videos, "", versions,
+                    shipped_ml_model, shipped_embed_model, shipped_ml_by_version,
+                )
             )
 
     # Sanity check that "new" really is the current code and not the old copy.

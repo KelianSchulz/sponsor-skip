@@ -134,3 +134,32 @@ def test_v4_english_phrases_are_keywords():
     assert keyword_detector.snippet_contains_keyword("a big thank you to Acme")
     assert keyword_detector.snippet_contains_keyword("go to acme.com/skip")
     assert keyword_detector.snippet_contains_keyword("Sign up today")
+
+
+def test_normalize_text_removes_punctuation_but_keeps_urls_and_percent():
+    assert keyword_detector.normalize_text("Today’s video SPONSOR, Journey Print.") == "today's video sponsor journey print"
+    assert keyword_detector.normalize_text("get 20%discount at incogni.com/ct3003!") == "get 20 % discount at incogni.com/ct3003"
+
+
+def test_phrase_broken_across_two_caption_lines_counts_for_the_line_it_starts_in():
+    snippets = [
+        {"text": "klickt dafür auf den Link in meiner", "start": 179.8, "duration": 3.2},
+        {"text": "Beschreibung und beeilt euch", "start": 181.1, "duration": 4.1},
+    ]
+    hits = keyword_detector.find_anchor_hits(snippets)
+    assert hits == [(0, "cta")]
+
+
+def test_v7_german_anchor_patterns():
+    assert keyword_detector.classify_keyword_snippet("was mich zum heutigen Sponsor des Videos bringt") == "intro"
+    assert keyword_detector.classify_keyword_snippet("benutzt dafür meinen Code Desi 20") == "cta"
+    assert keyword_detector.classify_keyword_snippet("denn damit bekommt ihr 20% Rabatt") == "cta"
+    assert keyword_detector.classify_keyword_snippet("ein Bewerbungsgespräch bei Northvolt") is None
+
+
+def test_negation_on_the_previous_line_blocks_the_hit():
+    snippets = [
+        {"text": "this video is not", "start": 10.0, "duration": 2.0},
+        {"text": "sponsored by anyone", "start": 12.0, "duration": 2.0},
+    ]
+    assert keyword_detector.find_anchor_hits(snippets) == []

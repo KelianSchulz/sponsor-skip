@@ -604,7 +604,8 @@ def save_ml_model(pipeline, snippet_count):
     model_path = ml_detector.MODEL_PATH
     model_path.parent.mkdir(parents=True, exist_ok=True)
     overwrote_existing_model = model_path.exists()
-    joblib.dump(pipeline, model_path)
+    # compress=3: ml-v7 has 2.4 M terms (87 MB raw); compressed it stays under GitHub's 50 MB warning.
+    joblib.dump(pipeline, model_path, compress=3)
     print("Saved", model_path, "(trained on", snippet_count, "snippets, used with threshold",
           str(ml_detector.SPONSOR_THRESHOLD) + ")")
     print_version_reminder(ml_detector, overwrote_existing_model)

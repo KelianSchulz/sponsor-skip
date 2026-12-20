@@ -8,13 +8,16 @@ from pathlib import Path
 
 import joblib
 
+import anchor_boundaries
+import caption_text
+import keyword_detector
 import segment_merging
 
 # The ONLY place for the model version. Bump it for every newly trained model
 # (more data, new features, new parameters). The cache key (METHOD_NAME) and the
 # model file name (MODEL_PATH) are both built from it, so a new version never
 # gets cached results of the old one. train_model.py reminds you of this.
-DETECTOR_VERSION = 6
+DETECTOR_VERSION = 7
 METHOD_NAME = "ml-v" + str(DETECTOR_VERSION)
 
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")
@@ -43,6 +46,9 @@ RIGHT_TRIM_MAX_STEPS = 2
 
 # Small conservative offset after causal right-edge trimming and duration capping.
 END_OFFSET_SECONDS = 2
+
+# v7: move segment boundaries to sponsor anchors (intro / call to action), see anchor_boundaries.py.
+USE_ANCHOR_BOUNDARIES = True
 
 # Loaded on first use and then kept, so the file is not read on every request.
 _loaded_model = None
@@ -80,7 +86,8 @@ def build_snippet_texts(snippets):
 
         window_parts = []
         for window_index in range(first_index, last_index + 1):
-            window_parts.append(snippets[window_index]["text"])
+            # v7: same clean text for every caption source (see caption_text.py).
+            window_parts.append(caption_text.normalize_caption_text(snippets[window_index]["text"]))
         texts.append(" ".join(window_parts))
     return texts
 
@@ -90,7 +97,7 @@ def build_causal_right_text(snippets, index, lookahead_snippets=RIGHT_LOOKAHEAD_
     last_index = min(len(snippets) - 1, index + lookahead_snippets)
     window_parts = []
     for window_index in range(index, last_index + 1):
-        window_parts.append(snippets[window_index]["text"])
+        window_parts.append(caption_text.normalize_caption_text(snippets[window_index]["text"]))
     return " ".join(window_parts)
 
 
@@ -109,7 +116,7 @@ def detect_segments(snippets):
         right_text = build_causal_right_text(snippets, snippet_index, effective_lookahead)
         return model.predict_proba([right_text])[0][1]
 
-    return segment_merging.segments_from_probabilities(
+    segments = segment_merging.segments_from_probabilities(
         snippets,
         probabilities,
         SPONSOR_THRESHOLD,
@@ -121,3 +128,6 @@ def detect_segments(snippets):
         right_trim_threshold=RIGHT_TRIM_THRESHOLD,
         right_trim_max_steps=RIGHT_TRIM_MAX_STEPS,
     )
+    if not USE_ANCHOR_BOUNDARIES:
+        return segments
+    return anchor_boundaries.adjust_segments_with_anchors(snippets, segments, keyword_detector.find_anchor_hits(snippets))

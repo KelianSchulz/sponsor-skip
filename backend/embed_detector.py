@@ -22,7 +22,9 @@ import segment_merging
 
 # Own version, independent of ml_detector. Bump it for every newly trained
 # classifier or a different embedding model; cache key and file name follow.
-DETECTOR_VERSION = 6
+# v7: same trained classifier as embed-v6 (file renamed); only the input texts changed:
+# ml_detector.build_snippet_texts now cleans them with caption_text.normalize_caption_text.
+DETECTOR_VERSION = 7
 METHOD_NAME = "embed-v" + str(DETECTOR_VERSION)
 
 # Only the small Logistic Regression and its threshold are saved here (and

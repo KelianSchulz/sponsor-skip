@@ -16,15 +16,15 @@ const tabStatusById = new Map();
 
 async function getMlModel() {
   if (mlModelPromise === null) {
-    mlModelPromise = fetch(chrome.runtime.getURL("models/ml-v6.json"))
+    mlModelPromise = fetch(chrome.runtime.getURL("models/ml-v7.json"))
       .then(function (response) {
         if (!response.ok) {
-          throw new Error("Failed to load ml-v6.json: " + response.status);
+          throw new Error("Failed to load ml-v7.json: " + response.status);
         }
         return response.json();
       })
       .catch(function (error) {
-        console.warn("[Sponsor Skip] Could not load ml-v6.json, using keyword fallback", error);
+        console.warn("[Sponsor Skip] Could not load ml-v7.json, using keyword fallback", error);
         mlModelPromise = null;
         return null;
       });
