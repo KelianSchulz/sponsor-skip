@@ -29,7 +29,7 @@ function parseArgs(argv) {
     extensionDir: path.resolve(__dirname, "..", "extension"),
     noBackend: false,
     videos: DEFAULT_VIDEOS,
-    timeoutMs: 25000,
+    timeoutMs: 35000,
   };
 
   for (let i = 2; i < argv.length; i += 1) {
@@ -64,18 +64,20 @@ function parseArgs(argv) {
 
 async function dismissConsentIfPresent(page) {
   const selectors = [
+    'button[aria-label*="Reject all" i]',
+    'button[aria-label*="Alle ablehnen" i]',
+    'button:has-text("Reject all")',
+    'button:has-text("Alle ablehnen")',
     'button[aria-label*="Accept all" i]',
     'button[aria-label*="Alle akzeptieren" i]',
     'button:has-text("Accept all")',
     'button:has-text("Alle akzeptieren")',
-    'button:has-text("Reject all")',
-    'button:has-text("Alle ablehnen")',
   ];
   for (const selector of selectors) {
     const btn = page.locator(selector).first();
-    if (await btn.isVisible({ timeout: 1000 }).catch(() => false)) {
+    if (await btn.isVisible({ timeout: 1200 }).catch(() => false)) {
       await btn.click().catch(() => {});
-      await page.waitForTimeout(500);
+      await page.waitForTimeout(1500);
       return true;
     }
   }
@@ -94,6 +96,27 @@ async function checkForCaptchaOrBlock(page) {
   return null;
 }
 
+async function waitForAdToFinish(page, timeoutMs) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const adShowing = await page
+      .evaluate(() => {
+        const player = document.querySelector("#movie_player");
+        return Boolean(player && player.classList.contains("ad-showing"));
+      })
+      .catch(() => false);
+    if (!adShowing) {
+      return;
+    }
+    // Use YouTube's own "Skip ad" button when it is offered; otherwise wait the ad out.
+    const skipAd = page.locator(".ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern").first();
+    if (await skipAd.isVisible({ timeout: 300 }).catch(() => false)) {
+      await skipAd.click().catch(() => {});
+    }
+    await page.waitForTimeout(1000);
+  }
+}
+
 async function testVideo(context, page, video, options) {
   const state = {
     videoId: video.id,
@@ -101,7 +124,10 @@ async function testVideo(context, page, video, options) {
     captionSource: null,
     captionStatus: null,
     backendMethod: options.noBackend ? "none (local)" : "none",
+    detectedSegments: [],
     buttonAppeared: false,
+    buttonText: null,
+    positionAfterSeek: null,
     clickJumped: false,
     jumpFrom: null,
     jumpTo: null,
@@ -123,17 +149,15 @@ async function testVideo(context, page, video, options) {
       state.captionStatus = status;
       if (status === 429) {
         state.blocked = `HTTP 429 on timedtext`;
-      } else if (status === 200) {
-        state.captionsIntercepted = true;
-        state.captionSource = "timedtext";
       }
     } else if (url.includes("/youtubei/v1/get_transcript")) {
       state.captionStatus = status;
       if (status === 429) {
         state.blocked = `HTTP 429 on get_transcript`;
-      } else if (status === 200) {
-        state.captionsIntercepted = true;
-        state.captionSource = "get_transcript";
+      }
+    } else if (url.includes("/youtubei/v1/player")) {
+      if (status === 429) {
+        state.blocked = `HTTP 429 on youtubei/player`;
       }
     } else if (url.includes("localhost:8000/segments") || url.includes("127.0.0.1:8000/segments")) {
       state.backendMethod = `${response.request().method()} (${status})`;
@@ -174,10 +198,16 @@ async function testVideo(context, page, video, options) {
         .catch(() => null);
       if (btnData && btnData.source) {
         state.captionsIntercepted = true;
-        state.captionSource = state.captionSource || btnData.source;
+        state.captionSource = btnData.source;
       }
       if (btnData && Array.isArray(btnData.segments) && btnData.segments.length > 0) {
         detectedSegments = btnData.segments;
+        state.detectedSegments = detectedSegments;
+        break;
+      }
+      // Once the extension finishes local detection (even with 0 segments), stop waiting.
+      if (btnData && btnData.source && options.noBackend) {
+        state.detectedSegments = Array.isArray(btnData.segments) ? btnData.segments : [];
         break;
       }
       if (state.captionsIntercepted && !options.noBackend && state.backendMethod !== "none") {
@@ -194,32 +224,77 @@ async function testVideo(context, page, video, options) {
       return state;
     }
 
+    // Pre-roll ads reuse the same <video> element; seeking during an ad would seek the ad.
+    await waitForAdToFinish(page, 40000);
+
     const seekTarget =
       detectedSegments && detectedSegments.length > 0
         ? detectedSegments[0].start + Math.min(2, (detectedSegments[0].end - detectedSegments[0].start) / 2)
         : video.seek;
 
     if (seekTarget !== null) {
+      // Seek through YouTube's player API: setting video.currentTime directly can be
+      // overridden by the player's own stream management.
       await page.evaluate((t) => {
+        const player = document.querySelector("#movie_player");
         const v = document.querySelector("video.html5-main-video");
         if (v) {
           v.muted = true;
+        }
+        if (player && typeof player.seekTo === "function") {
+          player.seekTo(t, true);
+          if (typeof player.playVideo === "function") {
+            player.playVideo();
+          }
+        } else if (v) {
           v.currentTime = t;
           v.play().catch(() => {});
         }
       }, seekTarget);
-      await page.waitForTimeout(1500);
+      // Wait until playback really is near the target (or give up after ~8 s).
+      for (let attempt = 0; attempt < 16; attempt += 1) {
+        await page.waitForTimeout(500);
+        const now = await page.evaluate(() => document.querySelector("video.html5-main-video")?.currentTime || 0);
+        if (Math.abs(now - seekTarget) < 6) {
+          break;
+        }
+      }
+      await page.waitForTimeout(1000);
+      state.positionAfterSeek = await page.evaluate(async () => {
+        const player = document.querySelector("#movie_player");
+        const v = document.querySelector("video.html5-main-video");
+        const btn = document.querySelector(".sponsor-skip-button");
+        const result = {
+          currentTime: Number((v?.currentTime || 0).toFixed(1)),
+          paused: v ? v.paused : null,
+          videoElements: document.querySelectorAll("video").length,
+          adShowing: Boolean(player && player.classList.contains("ad-showing")),
+          buttons: document.querySelectorAll(".sponsor-skip-button").length,
+          hiddenBeforeEvent: btn ? btn.classList.contains("sponsor-skip-hidden") : null,
+          hiddenAfterEvent: null,
+        };
+        // Diagnostic: a synthetic timeupdate tells apart "no timeupdate fired" from "listener on another element".
+        if (v && btn && result.hiddenBeforeEvent) {
+          v.dispatchEvent(new Event("timeupdate"));
+          await new Promise((resolve) => setTimeout(resolve, 300));
+          result.hiddenAfterEvent = btn.classList.contains("sponsor-skip-hidden");
+        }
+        return result;
+      });
     }
 
-    const button = page.locator(".sponsor-skip-button");
+    const button = page.locator(".sponsor-skip-button").first();
     const isVisible = await button
       .evaluate((el) => !el.classList.contains("sponsor-skip-hidden"))
       .catch(() => false);
     state.buttonAppeared = isVisible;
 
     if (isVisible) {
+      state.buttonText = await button
+        .evaluate((el) => el.innerText.replace(/\s+/g, " ").trim())
+        .catch(() => null);
       const beforeTime = await page.evaluate(() => document.querySelector("video.html5-main-video")?.currentTime || 0);
-      await button.click();
+      await button.click({ force: true, timeout: 3000 }).catch(() => button.evaluate((el) => el.click()));
       await page.waitForTimeout(600);
       const afterTime = await page.evaluate(() => document.querySelector("video.html5-main-video")?.currentTime || 0);
       state.jumpFrom = Number(beforeTime.toFixed(1));
@@ -243,6 +318,8 @@ async function main() {
   const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "sponsor-skip-pw-"));
   let context;
   try {
+    // Use Playwright's bundled Chromium (Chrome for Testing): branded Google Chrome 137+
+    // removed support for --load-extension.
     context = await chromium.launchPersistentContext(userDataDir, {
       headless: false,
       args: [
@@ -252,6 +329,18 @@ async function main() {
     });
 
     const page = context.pages()[0] || (await context.newPage());
+
+    // Settle EU cookie consent on the YouTube homepage before loading any video.
+    await page.goto("https://www.youtube.com/", { waitUntil: "domcontentloaded", timeout: 30000 });
+    await page.waitForTimeout(1000);
+    await dismissConsentIfPresent(page);
+    const homeBlock = await checkForCaptchaOrBlock(page);
+    if (homeBlock) {
+      console.error(`STOPPED immediately due to block on YouTube homepage: ${homeBlock}`);
+      process.exitCode = 2;
+      return;
+    }
+
     const results = [];
 
     for (const video of options.videos) {
@@ -272,7 +361,8 @@ async function main() {
         videoId: r.videoId,
         captions: r.captionsIntercepted ? `${r.captionSource} (${r.captionStatus || "ok"})` : "no",
         backend: r.backendMethod,
-        button: r.buttonAppeared,
+        segments: r.detectedSegments.length,
+        button: r.buttonAppeared ? r.buttonText || true : false,
         jumped: r.clickJumped ? `${r.jumpFrom}s -> ${r.jumpTo}s` : false,
         blocked: r.blocked || "-",
       }))
