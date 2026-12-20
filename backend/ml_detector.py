@@ -14,7 +14,7 @@ import segment_merging
 # (more data, new features, new parameters). The cache key (METHOD_NAME) and the
 # model file name (MODEL_PATH) are both built from it, so a new version never
 # gets cached results of the old one. train_model.py reminds you of this.
-DETECTOR_VERSION = 5
+DETECTOR_VERSION = 6
 METHOD_NAME = "ml-v" + str(DETECTOR_VERSION)
 
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")
@@ -34,9 +34,15 @@ MAX_GAP_SECONDS = 10
 # almost always single false alarms, not a real sponsor read.
 MIN_SEGMENT_SECONDS = 10
 
-# Pull the detected end back slightly (calibrated on EN validation split) because
-# the 2-snippet context window and trailing snippet duration can push it past the ad.
-END_OFFSET_SECONDS = 4
+# Causal right-edge trimming (v6, calibrated on EN validation split): re-score
+# trailing cluster snippets with a forward-only window (no backward CTA context)
+# so symmetric context smearing does not pull segment end into real content.
+RIGHT_LOOKAHEAD_SNIPPETS = 1
+RIGHT_TRIM_THRESHOLD = 0.30
+RIGHT_TRIM_MAX_STEPS = 2
+
+# Small conservative offset after causal right-edge trimming and duration capping.
+END_OFFSET_SECONDS = 2
 
 # Loaded on first use and then kept, so the file is not read on every request.
 _loaded_model = None
@@ -79,6 +85,15 @@ def build_snippet_texts(snippets):
     return texts
 
 
+def build_causal_right_text(snippets, index, lookahead_snippets=RIGHT_LOOKAHEAD_SNIPPETS):
+    """Return snippet text plus lookahead_snippets following neighbours (no past context)."""
+    last_index = min(len(snippets) - 1, index + lookahead_snippets)
+    window_parts = []
+    for window_index in range(index, last_index + 1):
+        window_parts.append(snippets[window_index]["text"])
+    return " ".join(window_parts)
+
+
 def detect_segments(snippets):
     """Return a list of {"start": seconds, "end": seconds} sponsor segments."""
     if len(snippets) == 0:
@@ -88,6 +103,12 @@ def detect_segments(snippets):
     texts = build_snippet_texts(snippets)
     # predict_proba returns one row per text: [probability "no sponsor", probability "sponsor"].
     probabilities = model.predict_proba(texts)
+    effective_lookahead = min(RIGHT_LOOKAHEAD_SNIPPETS, CONTEXT_SNIPPETS)
+
+    def score_right_edge(snippet_index):
+        right_text = build_causal_right_text(snippets, snippet_index, effective_lookahead)
+        return model.predict_proba([right_text])[0][1]
+
     return segment_merging.segments_from_probabilities(
         snippets,
         probabilities,
@@ -95,4 +116,8 @@ def detect_segments(snippets):
         MAX_GAP_SECONDS,
         MIN_SEGMENT_SECONDS,
         END_OFFSET_SECONDS,
+        max_snippet_duration=segment_merging.MAX_SNIPPET_DURATION_SECONDS,
+        right_edge_score_fn=score_right_edge,
+        right_trim_threshold=RIGHT_TRIM_THRESHOLD,
+        right_trim_max_steps=RIGHT_TRIM_MAX_STEPS,
     )

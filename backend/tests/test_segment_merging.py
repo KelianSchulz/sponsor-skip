@@ -64,3 +64,48 @@ def test_segments_from_probabilities_respects_threshold():
     )
 
     assert segments == []
+
+
+def test_segments_from_probabilities_caps_long_snippet_duration():
+    # A 60 s trailing caption duration (silence/music pause) must be capped to 4 s.
+    snippets = [
+        {"text": "a", "start": 10.0, "duration": 4.0},
+        {"text": "b", "start": 14.0, "duration": 4.0},
+        {"text": "c", "start": 18.0, "duration": 60.0},
+    ]
+    probs = [[0.1, 0.9], [0.1, 0.9], [0.1, 0.9]]
+
+    segments = segment_merging.segments_from_probabilities(
+        snippets, probs, threshold=0.5, max_gap_seconds=10, min_segment_seconds=10
+    )
+
+    assert segments == [{"start": 10.0, "end": 22.0}]
+
+
+def test_segments_from_probabilities_trims_right_edge_causally():
+    snippets = [
+        {"text": "s1", "start": 0.0, "duration": 4.0},
+        {"text": "s2", "start": 4.0, "duration": 4.0},
+        {"text": "s3", "start": 8.0, "duration": 4.0},
+        {"text": "real content", "start": 12.0, "duration": 4.0},
+    ]
+    # All 4 snippets passed symmetric context threshold, but index 3 fails causal right check.
+    probs = [[0.1, 0.9], [0.1, 0.9], [0.1, 0.9], [0.4, 0.6]]
+
+    def right_score(index):
+        return 0.1 if index == 3 else 0.8
+
+    segments = segment_merging.segments_from_probabilities(
+        snippets,
+        probs,
+        threshold=0.5,
+        max_gap_seconds=10,
+        min_segment_seconds=10,
+        end_offset_seconds=2,
+        right_edge_score_fn=right_score,
+        right_trim_threshold=0.3,
+        right_trim_max_steps=2,
+    )
+
+    # Trimmed index 3 -> last kept snippet is index 2 (end 12.0) minus 2 s offset = 10.0.
+    assert segments == [{"start": 0.0, "end": 10.0}]

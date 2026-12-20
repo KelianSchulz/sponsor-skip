@@ -70,7 +70,7 @@ def test_block_of_sponsor_snippets_becomes_one_segment(fake_models):
         ]
     )
 
-    assert embed_detector.detect_segments(snippets) == [{"start": 60.0, "end": 73.0}]
+    assert embed_detector.detect_segments(snippets) == [{"start": 60.0, "end": 74.0}]
 
 
 def test_german_text_goes_through_the_same_path(fake_models):
@@ -78,7 +78,7 @@ def test_german_text_goes_through_the_same_path(fake_models):
         [("gesponsert eins", 10.0), ("gesponsert zwei", 14.0), ("gesponsert drei", 18.0), ("gesponsert vier", 22.0)]
     )
 
-    assert embed_detector.detect_segments(snippets) == [{"start": 10.0, "end": 23.0}]
+    assert embed_detector.detect_segments(snippets) == [{"start": 10.0, "end": 24.0}]
 
 
 def test_no_snippets_gives_no_segments(fake_models):
@@ -109,7 +109,7 @@ def test_language_threshold_is_used_for_that_language(fake_models, monkeypatch):
         [("unsure one", 60.0), ("unsure two", 64.0), ("unsure three", 68.0), ("unsure four", 72.0)]
     )
 
-    assert embed_detector.detect_segments(snippets, "de") == [{"start": 60.0, "end": 73.0}]
+    assert embed_detector.detect_segments(snippets, "de") == [{"start": 60.0, "end": 74.0}]
     assert embed_detector.detect_segments(snippets, "en") == []
     assert embed_detector.detect_segments(snippets) == []
 

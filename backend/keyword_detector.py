@@ -1,91 +1,131 @@
-"""Baseline sponsor detection: look for typical sponsor phrases in the transcript.
+"""Rule-based sponsor detection using role-aware sponsor anchors (keyword-v6).
 
-Deliberately simple. v3 will measure how good (or bad) this is.
+Separates intro anchors ("sponsored by"), call-to-action / outro anchors
+("link in the description", "Rabattcode", ".com/"), and word-boundary weak hits
+so segments never add trailing padding past a CTA end or bridge into real content.
 """
+
+import re
 
 import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 5
+DETECTOR_VERSION = 6
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
 
-# All lowercase, because we compare against the lowercased snippet text.
-SPONSOR_KEYWORDS = [
+# Explicit disclaimers ("not sponsored", "nicht gesponsert") must never trigger a hit.
+NEGATION_PHRASES = [
+    "not sponsored",
+    "not sponsoring",
+    "isn't sponsored",
+    "no sponsor",
+    "nicht gesponsert",
+    "kein sponsor",
+    "keine bezahlte werbung",
+]
+
+# Phrases that typically open a sponsor read.
+INTRO_KEYWORDS = [
     # English
     "sponsored by",
     "sponsor of this video",
     "today's sponsor",
     "thanks to our sponsor",
-    "promo code",
-    "use code",
-    "link in the description",
-    "% off",
-    "free trial",
-    # Added in keyword-v4. Chosen by counting hits inside vs. outside sponsor
-    # snippets on the 62 TRAINING videos only (never on test videos):
-    # "sponsor" 37 inside / 20 outside (covers "sponsored", "our sponsor" ...),
-    # "sign up" 10/3, ".com/" 6/1, "thank you to" 3/0, "use my link" 2/0.
-    "sponsor",
-    "sign up",
-    ".com/",
+    "brought to you by",
     "thank you to",
-    "use my link",
-    "percent off",
-    "discount",
     # German
-    # "sponsert" also matches "gesponsert"; "sponsern" catches "danke fürs Sponsern".
     "sponsert",
-    "sponsern",
     "unser sponsor",
+    "unser heutiger sponsor",
     "sponsor dieses videos",
     "unterstützt von",
     "präsentiert von",
     "werbepartner",
     "in kooperation mit",
+]
+
+# Call-to-action and closing phrases that typically sit in the last few seconds of an ad.
+CTA_KEYWORDS = [
+    # English
+    "promo code",
+    "use code",
+    "use my link",
+    "link in the description",
+    "% off",
+    "percent off",
+    "free trial",
+    ".com/",
+    "for sponsoring",
+    # German
+    "sponsern",
     "rabattcode",
     "gutscheincode",
     "mit dem code",
     "mit meinem code",
-    # Auto-generated captions write "%" as a word.
     "prozent rabatt",
-    "werbung",
     "link in der beschreibung",
-    # Spoken variants: words between "Link" and "Beschreibung" break the phrase above.
     "link ist in der beschreibung",
     "link findet ihr in der beschreibung",
     "link in der videobeschreibung",
     "link unten in der beschreibung",
+    "werbung ende",
+    "end of advertisement",
 ]
 
-# The values below were chosen in keyword-v4 by trying combinations on the 62
-# TRAINING videos (segment-level F1) and checked once on the test sets.
-#   keyword-v3 (45 s, 2 hits, no padding): train F1 0.15, 51 of 62 videos without detection
-#   keyword-v4 (90 s, 1 hit, 5 s / 30 s padding): train F1 0.50, 18 of 62 without detection
+# Explicit end-of-ad markers: never merge subsequent hits into the same cluster.
+EXPLICIT_STOP_PHRASES = [
+    "werbung ende",
+    "end of advertisement",
+]
 
-# A sponsor read is one continuous block, but keywords inside it can be far
-# apart (the name at the start, the code at the end). Hits closer than this
-# belong to the same block.
-MAX_GAP_SECONDS = 90
+# Ambiguous single terms matched on word boundaries only so "werbung" does not
+# match "Bewerbungsgespräch" and "discount" does not match "Discounter".
+WEAK_KEYWORD_PATTERNS = [
+    re.compile(r"\bsponsor(?:ed|ing|s)?\b"),
+    re.compile(r"\bdiscount\b"),
+    re.compile(r"\bsign up\b"),
+    re.compile(r"\bwerbung\b"),
+]
 
-# keyword-v3 required two hits, which left most videos without any detection.
-# With the longer list one hit is enough; the false alarms this adds cost less
-# than the ads that were missed before.
-MIN_HITS = 1
+# Combined list kept for readability and external inspection.
+SPONSOR_KEYWORDS = INTRO_KEYWORDS + CTA_KEYWORDS + ["sponsor", "discount", "sign up", "werbung"]
 
-# Keywords usually sit at the start of a read ("this video is sponsored by"),
-# and the read goes on after the last keyword. Calibrated on EN validation + de_calib
-# to 15 s (down from 30 s in v4) so skipping rarely overshoots into real content.
+# Calibrated on EN validation split (12 videos) and de_calib (25 videos) to keep
+# p90 overshoot well below 5 s (EN_val p90=0.17 s, de_calib p90=0.00 s).
+MAX_SNIPPET_DURATION_SECONDS = segment_merging.MAX_SNIPPET_DURATION_SECONDS
+SHORT_GAP_SECONDS = 20
+LONG_GAP_TO_CTA_SECONDS = 85
+MAX_CTA_TO_WEAK_GAP_SECONDS = 5
 PADDING_BEFORE_SECONDS = 5
-PADDING_AFTER_SECONDS = 15
+CTA_ONLY_PADDING_BEFORE_SECONDS = 25
+INTRO_ONLY_PADDING_AFTER_SECONDS = 12
+WEAK_ONLY_PADDING_AFTER_SECONDS = 4
+CTA_END_OFFSET_SECONDS = 1
+MIN_SEGMENT_SECONDS = 8
+SPAN_NO_POST_PADDING_SECONDS = 12
+
+
+def classify_keyword_snippet(text):
+    """Return "cta", "intro", "weak", or None for a single snippet text."""
+    lowercase_text = text.lower()
+    for phrase in NEGATION_PHRASES:
+        if phrase in lowercase_text:
+            return None
+    for keyword in CTA_KEYWORDS:
+        if keyword in lowercase_text:
+            return "cta"
+    for keyword in INTRO_KEYWORDS:
+        if keyword in lowercase_text:
+            return "intro"
+    for pattern in WEAK_KEYWORD_PATTERNS:
+        if pattern.search(lowercase_text) is not None:
+            return "weak"
+    return None
 
 
 def snippet_contains_keyword(text):
-    lowercase_text = text.lower()
-    for keyword in SPONSOR_KEYWORDS:
-        if keyword in lowercase_text:
-            return True
-    return False
+    return classify_keyword_snippet(text) is not None
 
 
 def find_keyword_hits(snippets):
@@ -97,18 +137,93 @@ def find_keyword_hits(snippets):
     return hits
 
 
+def has_explicit_stop(text):
+    lowercase_text = text.lower()
+    for phrase in EXPLICIT_STOP_PHRASES:
+        if phrase in lowercase_text:
+            return True
+    return False
+
+
+def cluster_has_opening_role(cluster):
+    for _, role in cluster:
+        if role == "intro" or role == "weak":
+            return True
+    return False
+
+
 def detect_segments(snippets):
     """Return a list of {"start": seconds, "end": seconds} sponsor segments."""
-    hits = find_keyword_hits(snippets)
-    clusters = segment_merging.group_snippets_into_clusters(hits, MAX_GAP_SECONDS)
+    labeled_hits = []
+    for snippet in snippets:
+        role = classify_keyword_snippet(snippet["text"])
+        if role is not None:
+            labeled_hits.append((snippet, role))
+
+    if len(labeled_hits) == 0:
+        return []
+
+    clusters = []
+    current_cluster = []
+    cluster_closed_pair = False
+
+    for snippet, role in labeled_hits:
+        if len(current_cluster) == 0:
+            current_cluster = [(snippet, role)]
+            cluster_closed_pair = False
+            continue
+
+        previous_snippet, previous_role = current_cluster[-1]
+        previous_end = segment_merging.capped_snippet_end(previous_snippet, MAX_SNIPPET_DURATION_SECONDS)
+        gap = snippet["start"] - previous_end
+
+        can_merge = False
+        if not has_explicit_stop(previous_snippet["text"]):
+            if gap <= SHORT_GAP_SECONDS:
+                # Avoid pulling a stray weak word after a completed CTA.
+                if previous_role == "cta" and role == "weak" and gap > MAX_CTA_TO_WEAK_GAP_SECONDS:
+                    can_merge = False
+                else:
+                    can_merge = True
+            elif gap <= LONG_GAP_TO_CTA_SECONDS and role == "cta" and not cluster_closed_pair:
+                # Bridge the product story between an intro and its closing CTA, never beyond.
+                can_merge = True
+
+        if can_merge:
+            if cluster_has_opening_role(current_cluster) and role == "cta":
+                cluster_closed_pair = True
+            current_cluster.append((snippet, role))
+        else:
+            clusters.append(current_cluster)
+            current_cluster = [(snippet, role)]
+            cluster_closed_pair = False
+
+    if len(current_cluster) > 0:
+        clusters.append(current_cluster)
 
     segments = []
     for cluster in clusters:
-        if len(cluster) < MIN_HITS:
+        first_snippet, first_role = cluster[0]
+        last_snippet, last_role = cluster[-1]
+        raw_start = first_snippet["start"]
+        raw_end = segment_merging.capped_snippet_end(last_snippet, MAX_SNIPPET_DURATION_SECONDS)
+        span = raw_end - raw_start
+
+        # A standalone CTA hit sits at the end of the ad: extend backward into the ad
+        # rather than forward into real content.
+        if first_role == "cta" and len(cluster) == 1:
+            start = max(0.0, raw_start - CTA_ONLY_PADDING_BEFORE_SECONDS)
+        else:
+            start = max(0.0, raw_start - PADDING_BEFORE_SECONDS)
+
+        if last_role == "cta" or span >= SPAN_NO_POST_PADDING_SECONDS:
+            end = max(start, raw_end - CTA_END_OFFSET_SECONDS)
+        elif last_role == "intro":
+            end = raw_end + INTRO_ONLY_PADDING_AFTER_SECONDS
+        else:
+            end = raw_end + WEAK_ONLY_PADDING_AFTER_SECONDS
+
+        if end - start < MIN_SEGMENT_SECONDS:
             continue
-        segment = segment_merging.cluster_to_segment(cluster)
-        # max(0, ...): a segment must not start before the video starts.
-        start = max(0, segment["start"] - PADDING_BEFORE_SECONDS)
-        end = segment["end"] + PADDING_AFTER_SECONDS
         segments.append({"start": start, "end": end})
     return segments

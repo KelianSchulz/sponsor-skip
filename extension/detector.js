@@ -1,58 +1,112 @@
-// In-browser sponsor detection: ports keyword-v5 and ml-v5 (TF-IDF + LogReg)
+// In-browser sponsor detection: ports keyword-v6 and ml-v6 (TF-IDF + LogReg)
 // plus shared segment_merging logic from the Python backend.
 
-const KEYWORD_DETECTOR_VERSION = 5;
+const KEYWORD_DETECTOR_VERSION = 6;
 const KEYWORD_METHOD_NAME = "keyword-v" + KEYWORD_DETECTOR_VERSION;
+const ML_DEFAULT_METHOD_NAME = "ml-v6";
 
-const SPONSOR_KEYWORDS = [
+// Controls whether German keyword detection is active in the Store build.
+// Kept active when German p90 overshoot <= 5 s; toggled off otherwise.
+const GERMAN_DETECTION_ENABLED = true;
+
+// Cap trailing snippet duration so silence/music gaps never push segment ends into real content.
+const MAX_SNIPPET_DURATION_SECONDS = 4.0;
+
+const NEGATION_PHRASES = [
+  "not sponsored",
+  "not sponsoring",
+  "isn't sponsored",
+  "no sponsor",
+  "nicht gesponsert",
+  "kein sponsor",
+  "keine bezahlte werbung",
+];
+
+const INTRO_KEYWORDS = [
   // English
   "sponsored by",
   "sponsor of this video",
   "today's sponsor",
   "thanks to our sponsor",
-  "promo code",
-  "use code",
-  "link in the description",
-  "% off",
-  "free trial",
-  "sponsor",
-  "sign up",
-  ".com/",
+  "brought to you by",
   "thank you to",
-  "use my link",
-  "percent off",
-  "discount",
   // German
   "sponsert",
-  "sponsern",
   "unser sponsor",
+  "unser heutiger sponsor",
   "sponsor dieses videos",
   "unterstützt von",
   "präsentiert von",
   "werbepartner",
   "in kooperation mit",
+];
+
+const CTA_KEYWORDS = [
+  // English
+  "promo code",
+  "use code",
+  "use my link",
+  "link in the description",
+  "% off",
+  "percent off",
+  "free trial",
+  ".com/",
+  "for sponsoring",
+  // German
+  "sponsern",
   "rabattcode",
   "gutscheincode",
   "mit dem code",
   "mit meinem code",
   "prozent rabatt",
-  "werbung",
   "link in der beschreibung",
   "link ist in der beschreibung",
   "link findet ihr in der beschreibung",
   "link in der videobeschreibung",
   "link unten in der beschreibung",
+  "werbung ende",
+  "end of advertisement",
 ];
 
-const KEYWORD_MAX_GAP_SECONDS = 90;
-const KEYWORD_MIN_HITS = 1;
+const EXPLICIT_STOP_PHRASES = [
+  "werbung ende",
+  "end of advertisement",
+];
+
+// Unicode word boundaries matching Python's default (?u)\b...\b so "werbung"
+// does not match "Bewerbungsgespräch" and "discount" does not match "Discounter".
+const WEAK_KEYWORD_PATTERNS = [
+  /(?<![\p{L}\p{N}_])sponsor(?:ed|ing|s)?(?![\p{L}\p{N}_])/u,
+  /(?<![\p{L}\p{N}_])discount(?![\p{L}\p{N}_])/u,
+  /(?<![\p{L}\p{N}_])sign up(?![\p{L}\p{N}_])/u,
+  /(?<![\p{L}\p{N}_])werbung(?![\p{L}\p{N}_])/u,
+];
+
+const SPONSOR_KEYWORDS = INTRO_KEYWORDS.concat(CTA_KEYWORDS, ["sponsor", "discount", "sign up", "werbung"]);
+
+const KEYWORD_SHORT_GAP_SECONDS = 20;
+const KEYWORD_LONG_GAP_TO_CTA_SECONDS = 85;
+const KEYWORD_MAX_CTA_TO_WEAK_GAP_SECONDS = 5;
 const KEYWORD_PADDING_BEFORE_SECONDS = 5;
-const KEYWORD_PADDING_AFTER_SECONDS = 15;
+const KEYWORD_CTA_ONLY_PADDING_BEFORE_SECONDS = 25;
+const KEYWORD_INTRO_ONLY_PADDING_AFTER_SECONDS = 12;
+const KEYWORD_WEAK_ONLY_PADDING_AFTER_SECONDS = 4;
+const KEYWORD_CTA_END_OFFSET_SECONDS = 1;
+const KEYWORD_MIN_SEGMENT_SECONDS = 8;
+const KEYWORD_SPAN_NO_POST_PADDING_SECONDS = 12;
 
 // Matches Python's TfidfVectorizer default token_pattern = r"(?u)\b\w\w+\b".
 const TOKEN_PATTERN = /[\p{L}\p{N}_]{2,}/gu;
 
-function groupSnippetsIntoClusters(snippets, maxGapSeconds) {
+function cappedSnippetEnd(snippet, maxDurationSeconds) {
+  let duration = snippet.duration;
+  if (typeof maxDurationSeconds === "number" && duration > maxDurationSeconds) {
+    duration = maxDurationSeconds;
+  }
+  return snippet.start + duration;
+}
+
+function groupSnippetsIntoClusters(snippets, maxGapSeconds, maxDurationSeconds) {
   const clusters = [];
   let currentCluster = [];
 
@@ -63,7 +117,7 @@ function groupSnippetsIntoClusters(snippets, maxGapSeconds) {
     }
 
     const previousSnippet = currentCluster[currentCluster.length - 1];
-    const previousSnippetEnd = previousSnippet.start + previousSnippet.duration;
+    const previousSnippetEnd = cappedSnippetEnd(previousSnippet, maxDurationSeconds);
     const gap = snippet.start - previousSnippetEnd;
 
     if (gap <= maxGapSeconds) {
@@ -81,12 +135,41 @@ function groupSnippetsIntoClusters(snippets, maxGapSeconds) {
   return clusters;
 }
 
-function clusterToSegment(cluster) {
+function groupIndicesIntoClusters(snippets, indices, maxGapSeconds, maxDurationSeconds) {
+  const clusters = [];
+  let currentCluster = [];
+
+  for (const index of indices) {
+    if (currentCluster.length === 0) {
+      currentCluster.push(index);
+      continue;
+    }
+
+    const previousSnippet = snippets[currentCluster[currentCluster.length - 1]];
+    const previousSnippetEnd = cappedSnippetEnd(previousSnippet, maxDurationSeconds);
+    const gap = snippets[index].start - previousSnippetEnd;
+
+    if (gap <= maxGapSeconds) {
+      currentCluster.push(index);
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [index];
+    }
+  }
+
+  if (currentCluster.length > 0) {
+    clusters.push(currentCluster);
+  }
+
+  return clusters;
+}
+
+function clusterToSegment(cluster, maxDurationSeconds) {
   const firstSnippet = cluster[0];
   const lastSnippet = cluster[cluster.length - 1];
   return {
     start: firstSnippet.start,
-    end: lastSnippet.start + lastSnippet.duration,
+    end: cappedSnippetEnd(lastSnippet, maxDurationSeconds),
   };
 }
 
@@ -96,33 +179,95 @@ function segmentsFromProbabilities(
   threshold,
   maxGapSeconds,
   minSegmentSeconds,
-  endOffsetSeconds
+  endOffsetSeconds,
+  options
 ) {
+  const opts = options || {};
   const offset = endOffsetSeconds || 0;
-  const sponsorSnippets = [];
+  const maxSnippetDuration =
+    typeof opts.maxSnippetDuration === "number" ? opts.maxSnippetDuration : MAX_SNIPPET_DURATION_SECONDS;
+  const rightEdgeScoreFn = typeof opts.rightEdgeScoreFn === "function" ? opts.rightEdgeScoreFn : null;
+  const rightTrimThreshold = typeof opts.rightTrimThreshold === "number" ? opts.rightTrimThreshold : 0;
+  const rightTrimMaxSteps = typeof opts.rightTrimMaxSteps === "number" ? opts.rightTrimMaxSteps : 2;
+
+  const sponsorIndices = [];
   for (let index = 0; index < snippets.length; index += 1) {
     if (probabilities[index] >= threshold) {
-      sponsorSnippets.push(snippets[index]);
+      sponsorIndices.push(index);
     }
   }
 
-  const clusters = groupSnippetsIntoClusters(sponsorSnippets, maxGapSeconds);
+  const clusters = groupIndicesIntoClusters(snippets, sponsorIndices, maxGapSeconds, maxSnippetDuration);
   const segments = [];
   for (const cluster of clusters) {
-    const rawSegment = clusterToSegment(cluster);
-    const end = offset > 0 ? Math.max(rawSegment.start, rawSegment.end - offset) : rawSegment.end;
-    if (end - rawSegment.start < minSegmentSeconds) {
+    let endPosition = cluster.length - 1;
+    if (rightEdgeScoreFn !== null && rightTrimThreshold > 0) {
+      let steps = 0;
+      while (endPosition > 0 && steps < rightTrimMaxSteps) {
+        if (rightEdgeScoreFn(cluster[endPosition]) < rightTrimThreshold) {
+          endPosition -= 1;
+          steps += 1;
+        } else {
+          break;
+        }
+      }
+    }
+
+    const firstSnippet = snippets[cluster[0]];
+    const lastSnippet = snippets[cluster[endPosition]];
+    const start = firstSnippet.start;
+    const rawEnd = cappedSnippetEnd(lastSnippet, maxSnippetDuration);
+    const end = offset > 0 ? Math.max(start, rawEnd - offset) : rawEnd;
+    if (end - start < minSegmentSeconds) {
       continue;
     }
-    segments.push({ start: rawSegment.start, end: end });
+    segments.push({ start: start, end: end });
   }
   return segments;
 }
 
-function snippetContainsKeyword(text) {
+function classifyKeywordSnippet(text) {
   const lowercaseText = String(text || "").toLowerCase();
-  for (const keyword of SPONSOR_KEYWORDS) {
+  for (const phrase of NEGATION_PHRASES) {
+    if (lowercaseText.includes(phrase)) {
+      return null;
+    }
+  }
+  for (const keyword of CTA_KEYWORDS) {
     if (lowercaseText.includes(keyword)) {
+      return "cta";
+    }
+  }
+  for (const keyword of INTRO_KEYWORDS) {
+    if (lowercaseText.includes(keyword)) {
+      return "intro";
+    }
+  }
+  for (const pattern of WEAK_KEYWORD_PATTERNS) {
+    if (pattern.test(lowercaseText)) {
+      return "weak";
+    }
+  }
+  return null;
+}
+
+function snippetContainsKeyword(text) {
+  return classifyKeywordSnippet(text) !== null;
+}
+
+function hasExplicitStop(text) {
+  const lowercaseText = String(text || "").toLowerCase();
+  for (const phrase of EXPLICIT_STOP_PHRASES) {
+    if (lowercaseText.includes(phrase)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function clusterHasOpeningRole(cluster) {
+  for (const item of cluster) {
+    if (item.role === "intro" || item.role === "weak") {
       return true;
     }
   }
@@ -133,22 +278,89 @@ function keywordDetectSegments(snippets) {
   if (!Array.isArray(snippets) || snippets.length === 0) {
     return [];
   }
-  const hits = [];
+
+  const labeledHits = [];
   for (const snippet of snippets) {
-    if (snippetContainsKeyword(snippet.text)) {
-      hits.push(snippet);
+    const role = classifyKeywordSnippet(snippet.text);
+    if (role !== null) {
+      labeledHits.push({ snippet: snippet, role: role });
     }
   }
-  const clusters = groupSnippetsIntoClusters(hits, KEYWORD_MAX_GAP_SECONDS);
+  if (labeledHits.length === 0) {
+    return [];
+  }
+
+  const clusters = [];
+  let currentCluster = [];
+  let clusterClosedPair = false;
+
+  for (const hit of labeledHits) {
+    if (currentCluster.length === 0) {
+      currentCluster = [hit];
+      clusterClosedPair = false;
+      continue;
+    }
+
+    const previous = currentCluster[currentCluster.length - 1];
+    const previousEnd = cappedSnippetEnd(previous.snippet, MAX_SNIPPET_DURATION_SECONDS);
+    const gap = hit.snippet.start - previousEnd;
+
+    let canMerge = false;
+    if (!hasExplicitStop(previous.snippet.text)) {
+      if (gap <= KEYWORD_SHORT_GAP_SECONDS) {
+        if (previous.role === "cta" && hit.role === "weak" && gap > KEYWORD_MAX_CTA_TO_WEAK_GAP_SECONDS) {
+          canMerge = false;
+        } else {
+          canMerge = true;
+        }
+      } else if (gap <= KEYWORD_LONG_GAP_TO_CTA_SECONDS && hit.role === "cta" && !clusterClosedPair) {
+        canMerge = true;
+      }
+    }
+
+    if (canMerge) {
+      if (clusterHasOpeningRole(currentCluster) && hit.role === "cta") {
+        clusterClosedPair = true;
+      }
+      currentCluster.push(hit);
+    } else {
+      clusters.push(currentCluster);
+      currentCluster = [hit];
+      clusterClosedPair = false;
+    }
+  }
+
+  if (currentCluster.length > 0) {
+    clusters.push(currentCluster);
+  }
 
   const segments = [];
   for (const cluster of clusters) {
-    if (cluster.length < KEYWORD_MIN_HITS) {
+    const first = cluster[0];
+    const last = cluster[cluster.length - 1];
+    const rawStart = first.snippet.start;
+    const rawEnd = cappedSnippetEnd(last.snippet, MAX_SNIPPET_DURATION_SECONDS);
+    const span = rawEnd - rawStart;
+
+    let start;
+    if (first.role === "cta" && cluster.length === 1) {
+      start = Math.max(0, rawStart - KEYWORD_CTA_ONLY_PADDING_BEFORE_SECONDS);
+    } else {
+      start = Math.max(0, rawStart - KEYWORD_PADDING_BEFORE_SECONDS);
+    }
+
+    let end;
+    if (last.role === "cta" || span >= KEYWORD_SPAN_NO_POST_PADDING_SECONDS) {
+      end = Math.max(start, rawEnd - KEYWORD_CTA_END_OFFSET_SECONDS);
+    } else if (last.role === "intro") {
+      end = rawEnd + KEYWORD_INTRO_ONLY_PADDING_AFTER_SECONDS;
+    } else {
+      end = rawEnd + KEYWORD_WEAK_ONLY_PADDING_AFTER_SECONDS;
+    }
+
+    if (end - start < KEYWORD_MIN_SEGMENT_SECONDS) {
       continue;
     }
-    const segment = clusterToSegment(cluster);
-    const start = Math.max(0, segment.start - KEYWORD_PADDING_BEFORE_SECONDS);
-    const end = segment.end + KEYWORD_PADDING_AFTER_SECONDS;
     segments.push({ start: start, end: end });
   }
   return segments;
@@ -166,6 +378,15 @@ function buildSnippetTexts(snippets, contextSnippets) {
     texts.push(windowParts.join(" "));
   }
   return texts;
+}
+
+function buildCausalRightText(snippets, index, lookaheadSnippets) {
+  const lastIndex = Math.min(snippets.length - 1, index + lookaheadSnippets);
+  const windowParts = [];
+  for (let windowIndex = index; windowIndex <= lastIndex; windowIndex += 1) {
+    windowParts.push(snippets[windowIndex].text);
+  }
+  return windowParts.join(" ");
 }
 
 function tokenizeLikeSklearn(text) {
@@ -222,25 +443,55 @@ function mlDetectSegments(snippets, model) {
   for (let index = 0; index < texts.length; index += 1) {
     probabilities[index] = scoreSnippetTextMl(texts[index], model);
   }
+
+  const maxSnippetDuration =
+    typeof model.max_snippet_duration === "number" ? model.max_snippet_duration : MAX_SNIPPET_DURATION_SECONDS;
+  const rightLookahead = typeof model.right_lookahead_snippets === "number" ? model.right_lookahead_snippets : 1;
+  const effectiveLookahead = Math.min(rightLookahead, model.context_snippets);
+  const rightTrimThreshold = typeof model.right_trim_threshold === "number" ? model.right_trim_threshold : 0;
+  const rightTrimMaxSteps = typeof model.right_trim_max_steps === "number" ? model.right_trim_max_steps : 2;
+
   return segmentsFromProbabilities(
     snippets,
     probabilities,
     model.threshold,
     model.max_gap_seconds,
     model.min_segment_seconds,
-    model.end_offset_seconds
+    model.end_offset_seconds,
+    {
+      maxSnippetDuration: maxSnippetDuration,
+      rightTrimThreshold: rightTrimThreshold,
+      rightTrimMaxSteps: rightTrimMaxSteps,
+      rightEdgeScoreFn: function (snippetIndex) {
+        const rightText = buildCausalRightText(snippets, snippetIndex, effectiveLookahead);
+        return scoreSnippetTextMl(rightText, model);
+      },
+    }
   );
 }
 
 function selectMethodForLanguage(language) {
-  return language === "en" ? "ml" : "keyword";
+  if (language === "en") {
+    return "ml";
+  }
+  if (language === "de" && !GERMAN_DETECTION_ENABLED) {
+    return "unsupported_de";
+  }
+  return "keyword";
 }
 
 function detectSegmentsLocal(snippets, language, mlModel) {
   const chosen = selectMethodForLanguage(language);
+  if (chosen === "unsupported_de") {
+    return {
+      method: null,
+      segments: [],
+      unsupportedLanguage: "de",
+    };
+  }
   if (chosen === "ml" && mlModel && mlModel.features) {
     return {
-      method: mlModel.method || "ml-v5",
+      method: mlModel.method || ML_DEFAULT_METHOD_NAME,
       segments: mlDetectSegments(snippets, mlModel),
     };
   }
@@ -253,13 +504,20 @@ function detectSegmentsLocal(snippets, language, mlModel) {
 if (typeof module !== "undefined" && module.exports) {
   module.exports = {
     KEYWORD_METHOD_NAME,
+    ML_DEFAULT_METHOD_NAME,
+    GERMAN_DETECTION_ENABLED,
+    MAX_SNIPPET_DURATION_SECONDS,
     SPONSOR_KEYWORDS,
+    cappedSnippetEnd,
     groupSnippetsIntoClusters,
+    groupIndicesIntoClusters,
     clusterToSegment,
     segmentsFromProbabilities,
+    classifyKeywordSnippet,
     snippetContainsKeyword,
     keywordDetectSegments,
     buildSnippetTexts,
+    buildCausalRightText,
     tokenizeLikeSklearn,
     scoreSnippetTextMl,
     mlDetectSegments,

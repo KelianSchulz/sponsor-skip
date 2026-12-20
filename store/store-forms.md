@@ -25,7 +25,7 @@ Use these pre-filled answers when submitting `dist/sponsor-skip-store.zip` in th
 
 ### Remote Code
 - **Are you using remote code?** → **No, I am not using Remote code.**
-  *(All JavaScript and the `ml-v5.json` model weights are bundled inside `dist/sponsor-skip-store.zip`.)*
+  *(All JavaScript and the `ml-v6.json` model weights are bundled inside `dist/sponsor-skip-store.zip`.)*
 
 ### Data Usage Disclosures
 - **Does your extension collect or use user data?** → **No** (leave all data-collection checkboxes unchecked: no PII, no browsing history transmitted, no web activity collected).
