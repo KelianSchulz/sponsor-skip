@@ -231,6 +231,7 @@ backend/data/skipped_video_ids.txt
 
 # Local editor settings and the coordination notes of parallel agent workstreams: personal, not project files.
 .vscode/
+.claude/
 STATUS.md
 # Evaluation transcripts: same reason. Only data/eval/{language}/video_ids.txt is committed.
 backend/data/eval/*/*.json
