@@ -1,6 +1,6 @@
 # Sponsor Skip — Development, Architecture & Evaluation (v9 / v1.0.0)
 
-Technical documentation for developers and reviewers. For installation and everyday usage, see [README.md](../README.md).
+Technical documentation for developers and reviewers. For installation and everyday usage, see [README.md](../README.md) or the [project website](https://kelianschulz.github.io/sponsor-skip/).
 
 ## Contents
 
@@ -52,7 +52,7 @@ flowchart LR
 | `backend/train_v8_models.py`, `train_v9_en_model.py`, `export_ml_json.py` | Model training and exact-parity JSON export |
 | `backend/check_splits.py` | Leakage guard: zero video overlap across all roles + zero channel overlap for `eval/live_test_en2` |
 | `backend/evaluate.py`, `evaluate_v9_final.py`, `plot_results.py` | Segment-level evaluation (P, R, F1, IoU ≥ 0.5 hits, overshoot percentiles, outside shares) and chart generation |
-| `docs/index.html`, `docs/privacy-policy.html` | Static GitHub Pages landing page and privacy policy |
+| `docs/index.html`, `docs/privacy-policy.html` | Static GitHub Pages landing page (`https://kelianschulz.github.io/sponsor-skip/`) and privacy policy |
 
 ## Caption sources and Android InnerTube fallback
 

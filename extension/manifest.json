@@ -3,6 +3,7 @@
   "name": "Sponsor Skip",
   "version": "1.0.0",
   "description": "Detects sponsor segments automatically from YouTube captions and shows a 'Skip sponsor' button. Runs 100% locally in your browser.",
+  "homepage_url": "https://kelianschulz.github.io/sponsor-skip/",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
