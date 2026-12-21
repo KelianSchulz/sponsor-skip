@@ -324,6 +324,11 @@ def all_saved_video_ids():
         for language_dir in EVAL_DIR.iterdir():
             if language_dir.is_dir():
                 ids.update(saved_video_ids(language_dir))
+    browser_train_dir = DATA_DIR / "browser_train"
+    if browser_train_dir.exists():
+        for language_dir in browser_train_dir.iterdir():
+            if language_dir.is_dir():
+                ids.update(saved_video_ids(language_dir))
     return ids
 
 

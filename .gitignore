@@ -243,3 +243,7 @@ node_modules/
 backend/data/eval/live/
 backend/data/live_candidates.json
 backend/data/live_reference/
+
+# Browser-collected training data: transcripts are third-party content. Only video_ids.txt is committed.
+backend/data/browser_train/*/*.json
+backend/data/browser_train_candidates.json

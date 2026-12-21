@@ -47,6 +47,12 @@ def ids_by_folder(data_dir):
             if external_folder.is_dir():
                 folders["external/" + external_folder.name] = ("training", convert_external.ids_in_folder(external_folder))
 
+    browser_train_dir = data_dir / "browser_train"
+    if browser_train_dir.exists():
+        for lang_folder in sorted(browser_train_dir.iterdir()):
+            if lang_folder.is_dir():
+                folders["browser_train/" + lang_folder.name] = ("training", convert_external.ids_in_folder(lang_folder))
+
     eval_dir = data_dir / "eval"
     if eval_dir.exists():
         for eval_folder in sorted(eval_dir.iterdir()):

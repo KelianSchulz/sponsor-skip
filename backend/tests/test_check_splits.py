@@ -77,3 +77,23 @@ def test_same_video_in_two_test_folders_fails(tmp_path):
     overlaps = check_splits.find_overlaps(check_splits.ids_by_folder(tmp_path))
 
     assert overlaps == [("germantest", ["eval/de (test)", "eval/de_ext (test)"])]
+
+
+def test_browser_train_folders_are_training_and_disjoint_from_live_test(tmp_path):
+    build_clean_data(tmp_path)
+    write_video(tmp_path / "browser_train" / "de", "browser_de_1")
+    write_video(tmp_path / "browser_train" / "en", "browser_en_1")
+    write_video(tmp_path / "eval" / "live_calib", "live_calib_1")
+    write_video(tmp_path / "eval" / "live_test", "live_test_1")
+
+    folders = check_splits.check_splits(tmp_path)
+    assert folders["browser_train/de"][0] == "training"
+    assert folders["browser_train/en"][0] == "training"
+    assert folders["eval/live_calib"][0] == "calibration"
+    assert folders["eval/live_test"][0] == "test"
+
+    # Overlap between browser_train/de and eval/live_test must fail.
+    write_video(tmp_path / "browser_train" / "de", "live_test_1")
+    with pytest.raises(check_splits.SplitOverlapError) as error:
+        check_splits.check_splits(tmp_path)
+    assert "live_test_1" in str(error.value)
