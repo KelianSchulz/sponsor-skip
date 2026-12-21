@@ -3,286 +3,3150 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <meta name="description" content="A Chrome extension that automatically detects paid sponsor segments in YouTube videos from their captions and shows a Skip sponsor button in the player." />
+  <meta name="theme-color" content="#09090B" />
+  <meta
+    name="description"
+    content="Sponsor Skip is a 100% local, privacy-first Chrome extension that detects YouTube sponsor segments directly from captions using on-device ML — even on brand-new uploads."
+  />
+  <meta property="og:title" content="Sponsor Skip — Local Sponsor Detection for YouTube" />
+  <meta
+    property="og:description"
+    content="Skip YouTube sponsors locally with one click. Bundled on-device English & German ML models work even on brand-new uploads — zero servers, zero accounts, zero tracking."
+  />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://kelianschulz.github.io/sponsor-skip/" />
+  <meta property="og:image" content="https://kelianschulz.github.io/sponsor-skip/assets/player-skip-button.png" />
   <title>Sponsor Skip — Local Sponsor Detection for YouTube</title>
-  <link rel="icon" type="image/png" href="assets/icon128.png" />
+  <link rel="icon" type="image/png" href="./assets/icon128.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap"
+    rel="stylesheet"
+  />
   <style>
+    :root {
+      --bg-page: #09090B;
+      --bg-surface: #0E0E12;
+      --bg-card: #121215;
+      --bg-card-hover: #16161B;
+      --bg-inset: #0B0B0E;
+
+      --border-subtle: #27272A;
+      --border-hover: #3F3F46;
+      --border-hairline: rgba(255, 255, 255, 0.06);
+
+      --text-primary: #FAFAFA;
+      --text-secondary: #A1A1AA;
+      --text-meta: #8E8E98;
+      --text-muted-display: #71717A;
+
+      --accent-red: #FF2E4C;
+      --accent-red-soft: rgba(255, 46, 76, 0.14);
+      --accent-red-border: rgba(255, 46, 76, 0.34);
+      --cta-red-solid: #D41937;
+      --cta-red-bg: linear-gradient(180deg, #E11D3F 0%, #C81634 100%);
+      --cta-red-bg-hover: linear-gradient(180deg, #EB2547 0%, #D41937 100%);
+
+      --accent-green: #10B981;
+      --accent-green-text: #34D399;
+      --accent-green-soft: rgba(16, 185, 129, 0.11);
+      --accent-green-border: rgba(16, 185, 129, 0.32);
+
+      --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+      --radius-sm: 8px;
+      --radius-md: 12px;
+      --radius-lg: 16px;
+      --radius-pill: 9999px;
+
+      --container: 1120px;
+      --header-h: 64px;
+    }
+
     *,
     *::before,
     *::after {
       box-sizing: border-box;
     }
 
+    @media (prefers-reduced-motion: no-preference) {
+      html {
+        scroll-behavior: smooth;
+      }
+    }
+
     html {
       -webkit-text-size-adjust: 100%;
+      background-color: var(--bg-page);
+      color-scheme: dark;
     }
 
     body {
       margin: 0;
-      background-color: #f8fafc;
-      color: #0f172a;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      min-height: 100vh;
+      background-color: var(--bg-page);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
       font-size: 16px;
       line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      overflow-x: clip;
     }
 
-    .page {
-      max-width: 780px;
+    /* Ambient top glow & faint technical grid */
+    .page-backdrop {
+      position: fixed;
+      inset: 0;
+      pointer-events: none;
+      z-index: -1;
+      background:
+        radial-gradient(ellipse 70% 42% at 50% -8%, rgba(255, 46, 76, 0.12), rgba(16, 185, 129, 0.04) 55%, transparent 80%);
+    }
+
+    .page-grid {
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 640px;
+      pointer-events: none;
+      z-index: -1;
+      background-image:
+        linear-gradient(to right, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(255, 255, 255, 0.035) 1px, transparent 1px);
+      background-size: 48px 48px;
+      mask-image: radial-gradient(ellipse 80% 70% at 50% 0%, #000 18%, transparent 78%);
+      -webkit-mask-image: radial-gradient(ellipse 80% 70% at 50% 0%, #000 18%, transparent 78%);
+    }
+
+    a {
+      color: inherit;
+    }
+
+    img {
+      display: block;
+      max-width: 100%;
+    }
+
+    button {
+      font: inherit;
+      color: inherit;
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent-green);
+      outline-offset: 3px;
+    }
+
+    .skip-to-content {
+      position: absolute;
+      left: 16px;
+      top: -64px;
+      z-index: 200;
+      padding: 10px 14px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--accent-green);
+      color: var(--text-primary);
+      font-size: 0.875rem;
+      font-weight: 500;
+      text-decoration: none;
+      transition: top 0.15s ease;
+    }
+
+    .skip-to-content:focus {
+      top: 12px;
+    }
+
+    .container {
+      width: 100%;
+      max-width: var(--container);
       margin: 0 auto;
-      padding: 32px 20px 48px;
+      padding: 0 24px;
     }
 
-    .hero {
-      display: flex;
-      flex-direction: column;
-      gap: 18px;
+    .mono {
+      font-family: var(--font-mono);
     }
 
-    .brand {
+    .sr-only {
+      position: absolute;
+      width: 1px;
+      height: 1px;
+      padding: 0;
+      margin: -1px;
+      overflow: hidden;
+      clip: rect(0, 0, 0, 0);
+      white-space: nowrap;
+      border: 0;
+    }
+
+    /* =====================================================================
+       SECTION 1: MINIMALIST STICKY HEADER
+       ===================================================================== */
+    .site-header {
+      position: sticky;
+      top: 0;
+      z-index: 100;
+      background: rgba(9, 9, 11, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .header-inner {
       display: flex;
       align-items: center;
-      gap: 14px;
+      justify-content: space-between;
+      min-height: var(--header-h);
+      gap: 16px;
     }
 
-    .brand-icon {
-      width: 48px;
-      height: 48px;
-      border-radius: 11px;
-      display: block;
+    .nav-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 10px;
+      text-decoration: none;
+      flex-shrink: 0;
+      border-radius: var(--radius-sm);
+    }
+
+    .nav-brand-icon {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid rgba(255, 255, 255, 0.08);
       flex-shrink: 0;
     }
 
-    .brand h1 {
-      margin: 0;
-      font-size: clamp(1.75rem, 4.5vw, 2.25rem);
-      font-weight: 700;
-      line-height: 1.15;
+    .nav-brand-name {
+      font-size: 0.9375rem;
+      font-weight: 600;
       letter-spacing: -0.02em;
-      color: #0f172a;
+      color: var(--text-primary);
     }
 
-    .tagline {
-      margin: 0;
-      max-width: 62ch;
-      font-size: 1.0625rem;
-      line-height: 1.55;
-      color: #334155;
+    .version-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 2px 7px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      font-weight: 500;
+      line-height: 1.4;
+      letter-spacing: -0.01em;
     }
 
-    .cta-row {
+    .header-right {
       display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 10px;
-      margin-top: 4px;
+      align-items: center;
+      gap: 8px;
     }
 
-    .cta-button {
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      margin-right: 8px;
+    }
+
+    .nav-link {
+      padding: 7px 11px;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-size: 0.875rem;
+      font-weight: 500;
+      text-decoration: none;
+      transition: color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .nav-link:hover {
+      color: var(--text-primary);
+      background-color: rgba(255, 255, 255, 0.04);
+    }
+
+    .icon-btn {
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      min-height: 48px;
-      padding: 12px 24px;
-      border-radius: 10px;
-      background-color: #0f172a;
-      color: #ffffff;
-      font-size: 1rem;
+      width: 36px;
+      height: 36px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      text-decoration: none;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .icon-btn:hover {
+      border-color: var(--border-hover);
+      background: var(--bg-card-hover);
+      color: var(--text-primary);
+    }
+
+    .btn-compact {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      height: 36px;
+      padding: 0 13px;
+      border-radius: var(--radius-sm);
+      background-color: var(--cta-red-solid);
+      background-image: var(--cta-red-bg);
+      border: 1px solid rgba(255, 77, 103, 0.45);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 0 18px rgba(255, 46, 76, 0.18);
+      color: #FFFFFF;
+      font-size: 0.8125rem;
       font-weight: 600;
       text-decoration: none;
-      transition: background-color 0.15s ease, transform 0.1s ease;
+      white-space: nowrap;
+      transition: background-image 0.15s ease, transform 0.12s ease, box-shadow 0.15s ease;
     }
 
-    .cta-button:hover {
-      background-color: #1e293b;
+    .btn-compact:hover {
+      background-image: var(--cta-red-bg-hover);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 24px rgba(255, 46, 76, 0.28);
     }
 
-    .cta-button:active {
+    .btn-compact:active {
       transform: translateY(1px);
     }
 
-    .cta-button:focus-visible {
-      outline: 3px solid #10b981;
-      outline-offset: 2px;
+    .mobile-menu-toggle {
+      display: none;
+      align-items: center;
+      justify-content: center;
+      width: 36px;
+      height: 36px;
+      padding: 0;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-primary);
+      cursor: pointer;
     }
 
-    .cta-note {
-      font-size: 0.875rem;
-      color: #64748b;
+    .mobile-nav-drawer {
+      display: none;
+      border-top: 1px solid var(--border-subtle);
+      background: rgba(9, 9, 11, 0.96);
+      padding: 12px 24px 16px;
     }
 
-    .screenshot-card {
-      margin: 28px 0 0;
-      border-radius: 12px;
-      border: 1px solid #cbd5e1;
-      overflow: hidden;
-      background-color: #0f172a;
-      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
-    }
-
-    .screenshot-card img {
+    .mobile-nav-drawer.open {
       display: block;
+    }
+
+    .mobile-nav-list {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .mobile-nav-list .nav-link {
+      display: block;
+      padding: 10px 12px;
+      font-size: 0.9375rem;
+    }
+
+    /* =====================================================================
+       SECTION 2: HERO & INTERACTIVE PLAYER PREVIEW
+       ===================================================================== */
+    .hero {
+      padding: 68px 0 88px;
+      position: relative;
+    }
+
+    .hero-copy {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      text-align: center;
+      max-width: 820px;
+      margin: 0 auto;
+    }
+
+    .trust-pill {
+      display: inline-flex;
+      align-items: center;
+      flex-wrap: wrap;
+      justify-content: center;
+      gap: 8px;
+      padding: 6px 14px;
+      border-radius: var(--radius-pill);
+      background: #0C1A15;
+      border: 1px solid var(--accent-green-border);
+      color: var(--accent-green-text);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      margin-bottom: 24px;
+      box-shadow: 0 0 28px rgba(16, 185, 129, 0.08);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background-color: var(--accent-green);
+      box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.22);
+      flex-shrink: 0;
+    }
+
+    .pill-sep {
+      color: var(--text-muted-display);
+    }
+
+    .hero-title {
+      margin: 0;
+      font-size: clamp(2.25rem, 5.2vw, 3.85rem);
+      font-weight: 700;
+      line-height: 1.07;
+      letter-spacing: -0.035em;
+      color: var(--text-primary);
+    }
+
+    .hero-title-sub {
+      display: block;
+      margin-top: 6px;
+      background: linear-gradient(180deg, #FAFAFA 15%, #A1A1AA 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      -webkit-text-fill-color: transparent;
+      color: var(--text-secondary);
+    }
+
+    .hero-subline {
+      margin: 22px 0 0;
+      max-width: 60ch;
+      font-size: clamp(1rem, 1.8vw, 1.15rem);
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 12px;
+      margin-top: 32px;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 46px;
+      padding: 0 22px;
+      border-radius: 10px;
+      background-color: var(--cta-red-solid);
+      background-image: var(--cta-red-bg);
+      border: 1px solid rgba(255, 77, 103, 0.48);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.22),
+        0 8px 30px rgba(255, 46, 76, 0.22);
+      color: #FFFFFF;
+      font-size: 0.9375rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+      text-decoration: none;
+      transition: transform 0.14s ease, box-shadow 0.18s ease, background-image 0.15s ease;
+    }
+
+    .btn-primary:hover {
+      background-image: var(--cta-red-bg-hover);
+      box-shadow:
+        inset 0 1px 0 rgba(255, 255, 255, 0.26),
+        0 10px 36px rgba(255, 46, 76, 0.34);
+      transform: translateY(-1px);
+    }
+
+    .btn-primary:active {
+      transform: translateY(0);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 9px;
+      min-height: 46px;
+      padding: 0 20px;
+      border-radius: 10px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      color: var(--text-primary);
+      font-size: 0.9375rem;
+      font-weight: 500;
+      letter-spacing: -0.01em;
+      text-decoration: none;
+      transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.14s ease;
+    }
+
+    .btn-secondary:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--border-hover);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary:active {
+      transform: translateY(0);
+    }
+
+    .hero-meta {
+      margin: 18px 0 0;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: center;
+      gap: 8px 14px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-meta);
+    }
+
+    .hero-meta-link {
+      color: var(--text-secondary);
+      text-decoration: none;
+      border-bottom: 1px dashed var(--border-hover);
+      transition: color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .hero-meta-link:hover {
+      color: var(--text-primary);
+      border-color: var(--text-primary);
+    }
+
+    /* Interactive Player Preview Frame */
+    .preview-shell {
+      position: relative;
+      margin-top: 52px;
+    }
+
+    .preview-glow {
+      position: absolute;
+      inset: -18px 3% -10px;
+      z-index: -1;
+      border-radius: 28px;
+      background: radial-gradient(
+        ellipse 70% 55% at 50% 35%,
+        rgba(255, 46, 76, 0.16),
+        rgba(16, 185, 129, 0.1) 52%,
+        transparent 78%
+      );
+      filter: blur(28px);
+      pointer-events: none;
+    }
+
+    .player-window {
+      border-radius: var(--radius-lg);
+      background: #0D0D11;
+      border: 1px solid var(--border-subtle);
+      box-shadow:
+        0 24px 70px rgba(0, 0, 0, 0.65),
+        inset 0 1px 0 rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+
+    .player-chrome {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 11px 16px;
+      background: #111115;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .window-dots {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .window-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: #27272A;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .player-url-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 4px 12px;
+      border-radius: var(--radius-pill);
+      background: #09090B;
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .url-fresh-tag {
+      color: var(--accent-green-text);
+      font-weight: 500;
+    }
+
+    .player-model-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background: #0C1A15;
+      border: 1px solid var(--accent-green-border);
+      color: var(--accent-green-text);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .player-stage {
+      position: relative;
+      padding: 14px 14px 0;
+      background: linear-gradient(180deg, #0D0D11 0%, #09090B 100%);
+    }
+
+    .player-screenshot-wrap {
+      border-radius: 10px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.08);
+      background: #09090B;
+      box-shadow: 0 10px 30px rgba(0, 0, 0, 0.5);
+    }
+
+    .player-screenshot-wrap img {
       width: 100%;
       height: auto;
     }
 
-    .features {
-      margin-top: 28px;
-      display: grid;
-      grid-template-columns: 1fr;
-      gap: 14px;
+    /* Interactive Timeline & Caption Detection Dock */
+    .timeline-dock {
+      padding: 18px 18px 20px;
+      background: #0E0E12;
+      border-top: 1px solid var(--border-subtle);
+      margin-top: 14px;
     }
 
-    .feature {
-      background-color: #ffffff;
-      border: 1px solid #e2e8f0;
-      border-radius: 10px;
-      padding: 18px;
-    }
-
-    .feature h2 {
-      margin: 0 0 6px;
-      font-size: 1rem;
-      font-weight: 650;
-      line-height: 1.35;
-      color: #0f172a;
-    }
-
-    .feature p {
-      margin: 0;
-      font-size: 0.9375rem;
-      line-height: 1.55;
-      color: #475569;
-    }
-
-    .footer {
-      margin-top: 40px;
-      padding-top: 20px;
-      border-top: 1px solid #e2e8f0;
-      font-size: 0.875rem;
-      color: #64748b;
-    }
-
-    .footer-links {
+    .timeline-header {
       display: flex;
       flex-wrap: wrap;
-      gap: 12px 20px;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+
+    .timeline-title-group {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    .timeline-label {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      color: var(--text-secondary);
+    }
+
+    .timeline-readout {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+      padding: 2px 8px;
+      border-radius: 6px;
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .timeline-presets {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .preset-btn {
+      padding: 5px 10px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      cursor: pointer;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .preset-btn:hover {
+      border-color: var(--border-hover);
+      color: var(--text-primary);
+    }
+
+    .preset-btn.active {
+      background: #1B1B21;
+      border-color: #52525B;
+      color: var(--text-primary);
+    }
+
+    .preset-btn.active-sponsor {
+      background: #0C1A15;
+      border-color: var(--accent-green-border);
+      color: var(--accent-green-text);
+    }
+
+    .scrubber-wrap {
+      position: relative;
+      height: 28px;
+      display: flex;
+      align-items: center;
+    }
+
+    .scrubber-track {
+      position: relative;
+      width: 100%;
+      height: 8px;
+      border-radius: var(--radius-pill);
+      background: #222228;
+      overflow: hidden;
+      pointer-events: none;
+    }
+
+    .scrubber-watched {
+      position: absolute;
+      left: 0;
+      top: 0;
+      bottom: 0;
+      width: 18.8%;
+      background: var(--accent-red);
+      border-radius: var(--radius-pill);
+    }
+
+    .scrubber-sponsor-zone {
+      position: absolute;
+      left: 17.105%;
+      width: 7.237%;
+      top: 0;
+      bottom: 0;
+      background: var(--accent-green);
+      box-shadow: 0 0 12px rgba(16, 185, 129, 0.7);
+      border-radius: 2px;
+    }
+
+    .scrubber-thumb {
+      position: absolute;
+      left: 18.8%;
+      top: 50%;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #FAFAFA;
+      border: 2px solid var(--accent-red);
+      transform: translate(-50%, -50%);
+      box-shadow: 0 0 0 4px rgba(255, 46, 76, 0.18);
+      pointer-events: none;
+      transition: border-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .scrubber-thumb.in-sponsor {
+      border-color: var(--accent-green);
+      box-shadow: 0 0 0 4px rgba(16, 185, 129, 0.24);
+    }
+
+    .scrubber-input {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      opacity: 0;
+      cursor: pointer;
+    }
+
+    .scrubber-input:focus-visible + .scrubber-track {
+      outline: 2px solid var(--accent-green);
+      outline-offset: 4px;
+    }
+
+    .scrubber-legend {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      margin-top: 6px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-meta);
+    }
+
+    .legend-sponsor-tag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--accent-green-text);
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 4px;
+      border-radius: 2px;
+      background: var(--accent-green);
+      display: inline-block;
+    }
+
+    /* Live Caption & Skip Pill Inspector */
+    .inspector-bar {
+      margin-top: 14px;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      background: var(--bg-page);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      transition: border-color 0.2s ease, background-color 0.2s ease;
+    }
+
+    .inspector-bar.is-sponsor {
+      border-color: var(--accent-green-border);
+      background: linear-gradient(90deg, #0B1612 0%, #09090B 65%);
+    }
+
+    .inspector-caption-col {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      min-width: 220px;
+      flex: 1 1 360px;
+    }
+
+    .inspector-state-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .state-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 9px;
+      border-radius: var(--radius-pill);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-secondary);
+    }
+
+    .state-badge.sponsor {
+      background: #0C1A15;
+      border-color: var(--accent-green-border);
+      color: var(--accent-green-text);
+    }
+
+    .state-badge.skipped {
+      background: #1A1215;
+      border-color: var(--accent-red-border);
+      color: #FF8597;
+    }
+
+    .inspector-meta {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-meta);
+    }
+
+    .inspector-quote {
+      margin: 0;
+      font-size: 0.9375rem;
+      color: var(--text-primary);
+      line-height: 1.45;
+    }
+
+    .inspector-quote mark {
+      background: rgba(16, 185, 129, 0.2);
+      color: var(--accent-green-text);
+      padding: 1px 5px;
+      border-radius: 4px;
+      border: 1px solid rgba(16, 185, 129, 0.3);
+    }
+
+    /* Authentic Player Skip Button in Interactive Preview */
+    .demo-skip-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 10px 16px;
+      border-radius: var(--radius-pill);
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      background: #18181C;
+      color: #FFFFFF;
+      font-family: var(--font-sans);
+      font-size: 0.875rem;
+      font-weight: 500;
+      line-height: 1;
+      cursor: pointer;
+      white-space: nowrap;
+      box-shadow: 0 4px 18px rgba(0, 0, 0, 0.5), 0 0 20px rgba(16, 185, 129, 0.16);
+      transition: background-color 0.15s ease, border-color 0.15s ease, transform 0.12s ease, opacity 0.18s ease;
+    }
+
+    .demo-skip-btn:hover:not(:disabled) {
+      background: #232329;
+      border-color: rgba(52, 211, 153, 0.65);
+      transform: translateY(-1px);
+    }
+
+    .demo-skip-btn:active:not(:disabled) {
+      transform: scale(0.98);
+    }
+
+    .demo-skip-btn:disabled {
+      cursor: default;
+      background: #121215;
+      border-color: var(--border-subtle);
+      color: var(--text-meta);
+      box-shadow: none;
+    }
+
+    .demo-skip-remaining {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: #D4D4D8;
+      font-variant-numeric: tabular-nums;
+    }
+
+    .demo-skip-btn:disabled .demo-skip-remaining {
+      color: var(--text-meta);
+    }
+
+    /* =====================================================================
+       SHARED SECTION STYLING
+       ===================================================================== */
+    .section {
+      padding: 88px 0;
+      border-top: 1px solid var(--border-hairline);
+      scroll-margin-top: 76px;
+    }
+
+    .section-header {
+      max-width: 680px;
+      margin-bottom: 44px;
+    }
+
+    .section-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      letter-spacing: 0.06em;
+      text-transform: uppercase;
+      color: var(--accent-green-text);
       margin-bottom: 12px;
     }
 
-    .footer a {
-      color: #0f766e;
+    .section-eyebrow.red {
+      color: #FF6B81;
+    }
+
+    .section-title {
+      margin: 0;
+      font-size: clamp(1.75rem, 3.4vw, 2.5rem);
+      font-weight: 700;
+      line-height: 1.14;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+    }
+
+    .section-subtitle {
+      margin: 14px 0 0;
+      font-size: 1.03125rem;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+
+    /* =====================================================================
+       SECTION 3: BENTO GRID FOR CORE FEATURES
+       ===================================================================== */
+    .bento-grid {
+      display: grid;
+      grid-template-columns: repeat(12, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .bento-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-lg);
+      padding: 28px;
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 22px;
+      transition: border-color 0.18s ease, background-color 0.18s ease;
+    }
+
+    .bento-card:hover {
+      border-color: var(--border-hover);
+      background: var(--bg-card-hover);
+    }
+
+    .bento-card-wide {
+      grid-column: span 12;
+      display: grid;
+      grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+      gap: 28px;
+      align-items: center;
+    }
+
+    .bento-card-third {
+      grid-column: span 4;
+    }
+
+    .card-kicker {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      color: var(--accent-green-text);
+      margin-bottom: 10px;
+    }
+
+    .card-kicker.neutral {
+      color: var(--text-secondary);
+    }
+
+    .card-title {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+      line-height: 1.28;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .bento-card-wide .card-title {
+      font-size: clamp(1.35rem, 2.2vw, 1.6rem);
+    }
+
+    .card-body {
+      margin: 10px 0 0;
+      font-size: 0.9375rem;
+      line-height: 1.6;
+      color: var(--text-secondary);
+    }
+
+    .zero-day-callout {
+      margin-top: 18px;
+      padding: 12px 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .zero-day-callout strong {
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .zero-day-callout span {
+      font-size: 0.84375rem;
+      color: var(--text-secondary);
+      line-height: 1.5;
+    }
+
+    /* Stylized Dual-Language Caption Stream Visualizer */
+    .stream-panel {
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+      overflow: hidden;
+    }
+
+    .stream-toolbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 14px;
+      background: #101014;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .stream-heading {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .stream-tabs {
+      display: inline-flex;
+      gap: 4px;
+      background: #09090B;
+      padding: 3px;
+      border-radius: var(--radius-sm);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .stream-tab {
+      border: 0;
+      background: transparent;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      padding: 4px 9px;
+      border-radius: 5px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease;
+    }
+
+    .stream-tab:hover {
+      color: var(--text-primary);
+    }
+
+    .stream-tab.active {
+      background: #1E1E24;
+      color: var(--text-primary);
+    }
+
+    .stream-columns {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 12px;
+      padding: 14px;
+    }
+
+    .stream-columns.single-col {
+      grid-template-columns: 1fr;
+    }
+
+    .caption-feed {
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+
+    .caption-feed[hidden] {
+      display: none;
+    }
+
+    .feed-meta {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-meta);
+      padding-bottom: 4px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+    }
+
+    .feed-model-tag {
+      color: var(--text-primary);
+      font-weight: 500;
+    }
+
+    .caption-line {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      padding: 7px 9px;
+      border-radius: var(--radius-sm);
+      font-size: 0.8125rem;
+      line-height: 1.45;
+      color: var(--text-meta);
+      border: 1px solid transparent;
+    }
+
+    .caption-ts {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-meta);
+      flex-shrink: 0;
+      font-variant-numeric: tabular-nums;
+      margin-top: 1px;
+    }
+
+    .caption-sponsor-block {
+      border-radius: var(--radius-sm);
+      background: #0B1814;
+      border: 1px solid var(--accent-green-border);
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .caption-sponsor-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.6875rem;
+      font-weight: 600;
+      color: var(--accent-green-text);
+      letter-spacing: 0.02em;
+    }
+
+    .caption-sponsor-line {
+      display: flex;
+      align-items: flex-start;
+      gap: 9px;
+      font-size: 0.8125rem;
+      line-height: 1.45;
+      color: var(--text-primary);
+    }
+
+    .caption-sponsor-line .caption-ts {
+      color: var(--accent-green-text);
+    }
+
+    /* Card 2: Privacy Metric Stack */
+    .metric-stack {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .metric-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 13px;
+      border-radius: var(--radius-md);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+    }
+
+    .metric-val {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--accent-green-text);
+      white-space: nowrap;
+    }
+
+    .metric-desc {
+      font-family: var(--font-mono);
+      font-size: 0.725rem;
+      color: var(--text-secondary);
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    /* Card 3: One-Click Control Visual */
+    .control-stage {
+      padding: 16px;
+      border-radius: var(--radius-md);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .mini-player-corner {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      padding: 14px;
+      border-radius: var(--radius-sm);
+      background:
+        radial-gradient(circle at 85% 65%, rgba(16, 185, 129, 0.12), transparent 65%),
+        #0F1117;
+      border: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    .static-skip-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 14px;
+      border-radius: var(--radius-pill);
+      background: #17171B;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #FFFFFF;
+      font-size: 0.8125rem;
+      font-weight: 500;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+    }
+
+    .static-skip-pill .mono {
+      font-size: 0.75rem;
+      color: #D4D4D8;
+    }
+
+    .jump-flow {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    .jump-arrow {
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, var(--border-hover), var(--accent-green));
+      position: relative;
+    }
+
+    .jump-target {
+      color: var(--accent-green-text);
+      font-weight: 500;
+    }
+
+    /* Card 4: Toolbar Popup Preview */
+    .popup-mock {
+      padding: 14px;
+      border-radius: var(--radius-md);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .popup-mock-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 9px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .popup-mock-brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.8125rem;
+      font-weight: 600;
+      color: var(--text-primary);
+    }
+
+    .popup-toggle-pill {
+      width: 34px;
+      height: 19px;
+      border-radius: var(--radius-pill);
+      background: var(--accent-green);
+      position: relative;
+      flex-shrink: 0;
+    }
+
+    .popup-toggle-pill::after {
+      content: "";
+      position: absolute;
+      right: 2px;
+      top: 2px;
+      width: 15px;
+      height: 15px;
+      border-radius: 50%;
+      background: #09090B;
+    }
+
+    .popup-seg-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 10px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+    }
+
+    .popup-seg-time {
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .popup-seg-badge {
+      color: var(--accent-green-text);
+      white-space: nowrap;
+    }
+
+    .popup-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+
+    .mini-chip {
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    /* =====================================================================
+       SECTION 4: HOW IT WORKS & QUICK INSTALL (3 STEPS)
+       ===================================================================== */
+    .pipeline-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      margin-bottom: 56px;
+    }
+
+    .pipeline-card {
+      padding: 22px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .pipeline-step-num {
+      font-family: var(--font-mono);
+      font-size: 1.5rem;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--text-muted-display);
+      letter-spacing: -0.04em;
+    }
+
+    .pipeline-card h3 {
+      margin: 4px 0 0;
+      font-size: 1rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.015em;
+    }
+
+    .pipeline-card p {
+      margin: 0;
+      font-size: 0.9rem;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    /* Quick Install Sub-section */
+    .install-block {
+      scroll-margin-top: 84px;
+      padding: 32px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+    }
+
+    .install-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: flex-end;
+      justify-content: space-between;
+      gap: 16px;
+      margin-bottom: 28px;
+      padding-bottom: 22px;
+      border-bottom: 1px solid var(--border-subtle);
+    }
+
+    .install-header h3 {
+      margin: 8px 0 0;
+      font-size: clamp(1.375rem, 2.6vw, 1.75rem);
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--text-primary);
+    }
+
+    .install-header p {
+      margin: 8px 0 0;
+      font-size: 0.9375rem;
+      color: var(--text-secondary);
+      max-width: 56ch;
+    }
+
+    .install-steps {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 16px;
+      list-style: none;
+      margin: 0;
+      padding: 0;
+    }
+
+    .install-step {
+      padding: 22px;
+      border-radius: var(--radius-md);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 16px;
+      min-width: 0;
+    }
+
+    .step-badge-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .step-number-large {
+      font-family: var(--font-mono);
+      font-size: 1.5rem;
+      font-weight: 700;
+      line-height: 1;
+      color: var(--text-muted-display);
+      letter-spacing: -0.04em;
+    }
+
+    .step-tag {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-meta);
+    }
+
+    .install-step h4 {
+      margin: 10px 0 0;
+      font-size: 1.03125rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.015em;
+    }
+
+    .install-step p {
+      margin: 8px 0 0;
+      font-size: 0.9rem;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .step-action-link {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      width: 100%;
+      min-height: 40px;
+      padding: 0 14px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border-hover);
+      color: var(--text-primary);
+      font-size: 0.875rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+    }
+
+    .step-action-link:hover {
+      background: #1C1C22;
+      border-color: #52525B;
+    }
+
+    /* Copy chrome://extensions Widget */
+    .copy-box {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 6px 6px 6px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .copy-code {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      color: var(--text-primary);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    .copy-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      height: 30px;
+      padding: 0 11px;
+      border-radius: 6px;
+      border: 1px solid var(--border-hover);
+      background: #1B1B20;
+      color: var(--text-primary);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      flex-shrink: 0;
+      transition: background-color 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .copy-btn:hover {
+      background: #24242B;
+      border-color: #52525B;
+    }
+
+    .copy-btn.copied {
+      background: #0C1A15;
+      border-color: var(--accent-green-border);
+      color: var(--accent-green-text);
+    }
+
+    .devmode-hint {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+    }
+
+    .devmode-switch {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      color: var(--accent-green-text);
+    }
+
+    .source-build-strip {
+      margin-top: 18px;
+      padding: 14px 16px;
+      border-radius: var(--radius-md);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .source-build-label {
+      font-size: 0.84375rem;
+      color: var(--text-secondary);
+    }
+
+    .source-build-label strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .source-cmd-wrap {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 5px 6px 5px 12px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      max-width: 100%;
+      min-width: 0;
+    }
+
+    .source-cmd-wrap code {
+      font-family: var(--font-mono);
+      font-size: 0.78125rem;
+      color: var(--text-secondary);
+      overflow-x: auto;
+      white-space: nowrap;
+    }
+
+    /* =====================================================================
+       SECTION 5: TRANSPARENCY, OPEN SOURCE & ATTRIBUTION
+       ===================================================================== */
+    .trust-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+    }
+
+    .trust-card {
+      padding: 28px;
+      border-radius: var(--radius-lg);
+      background: var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 20px;
+    }
+
+    .trust-card h3 {
+      margin: 0;
+      font-size: 1.25rem;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--text-primary);
+    }
+
+    .trust-list {
+      list-style: none;
+      margin: 16px 0 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .trust-list li {
+      padding-left: 16px;
+      border-left: 2px solid var(--border-subtle);
+      font-size: 0.9375rem;
+      line-height: 1.55;
+      color: var(--text-secondary);
+    }
+
+    .trust-list li strong {
+      color: var(--text-primary);
+      font-weight: 600;
+    }
+
+    .trust-list code {
+      font-family: var(--font-mono);
+      font-size: 0.8125rem;
+      padding: 1px 5px;
+      border-radius: 5px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      color: var(--text-primary);
+    }
+
+    .inline-link {
+      color: var(--accent-green-text);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: rgba(52, 211, 153, 0.45);
+      transition: color 0.15s ease, text-decoration-color 0.15s ease;
+    }
+
+    .inline-link:hover {
+      color: #6EE7B7;
+      text-decoration-color: #6EE7B7;
+    }
+
+    .trust-card-footer {
+      padding-top: 16px;
+      border-top: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+
+    .policy-link-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      font-size: 0.875rem;
+      font-weight: 600;
+      color: var(--accent-green-text);
       text-decoration: none;
     }
 
-    .footer a:hover {
+    .policy-link-btn:hover {
       text-decoration: underline;
+      text-underline-offset: 3px;
     }
 
-    .footer a:focus-visible {
-      outline: 2px solid #10b981;
-      outline-offset: 2px;
-      border-radius: 3px;
+    .license-pills {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
     }
 
-    .attribution {
+    .license-pill {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: var(--radius-pill);
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      color: var(--text-secondary);
+      text-decoration: none;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .license-pill:hover {
+      border-color: var(--border-hover);
+      color: var(--text-primary);
+    }
+
+    .scope-note {
+      margin-top: 16px;
+      padding: 18px 22px;
+      border-radius: var(--radius-md);
+      background: var(--bg-surface);
+      border: 1px solid var(--border-subtle);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: baseline;
+      gap: 8px 16px;
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+    }
+
+    .scope-note-label {
+      font-family: var(--font-mono);
+      font-size: 0.75rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.05em;
+      color: var(--text-primary);
+      flex-shrink: 0;
+    }
+
+    .scope-note p {
       margin: 0;
+      flex: 1 1 320px;
+      line-height: 1.55;
+    }
+
+    /* =====================================================================
+       SECTION 6: FINAL CTA BANNER & CLEAN FOOTER
+       ===================================================================== */
+    .cta-banner-section {
+      padding: 0 0 80px;
+    }
+
+    .cta-banner {
+      padding: 40px 32px;
+      border-radius: var(--radius-lg);
+      background:
+        radial-gradient(ellipse 65% 90% at 50% 0%, rgba(255, 46, 76, 0.11), transparent 72%),
+        var(--bg-card);
+      border: 1px solid var(--border-subtle);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 24px;
+    }
+
+    .cta-banner h2 {
+      margin: 0;
+      font-size: clamp(1.375rem, 2.8vw, 1.85rem);
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      color: var(--text-primary);
+    }
+
+    .cta-banner p {
+      margin: 8px 0 0;
+      font-size: 0.9375rem;
+      color: var(--text-secondary);
+      max-width: 52ch;
+    }
+
+    .cta-banner-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+
+    .site-footer {
+      border-top: 1px solid var(--border-subtle);
+      padding: 40px 0 56px;
+      background: #070709;
+    }
+
+    .footer-top {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 20px;
+      padding-bottom: 24px;
+      border-bottom: 1px solid rgba(39, 39, 42, 0.7);
+    }
+
+    .footer-brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .footer-brand img {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+    }
+
+    .footer-brand-title {
+      font-size: 0.9375rem;
+      font-weight: 600;
+      color: var(--text-primary);
+      letter-spacing: -0.02em;
+    }
+
+    .footer-nav {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 22px;
+    }
+
+    .footer-nav a {
+      font-size: 0.875rem;
+      color: var(--text-secondary);
+      text-decoration: none;
+      transition: color 0.15s ease;
+    }
+
+    .footer-nav a:hover {
+      color: var(--text-primary);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+    }
+
+    .footer-bottom {
+      margin-top: 22px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      font-size: 0.84375rem;
       line-height: 1.6;
+      color: var(--text-meta);
     }
 
-    @media (min-width: 480px) {
-      .cta-row {
-        flex-direction: row;
-        align-items: center;
-        gap: 14px;
+    .footer-bottom p {
+      margin: 0;
+    }
+
+    .footer-bottom a {
+      color: var(--text-secondary);
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      text-decoration-color: rgba(161, 161, 170, 0.4);
+    }
+
+    .footer-bottom a:hover {
+      color: var(--text-primary);
+      text-decoration-color: var(--text-primary);
+    }
+
+    /* =====================================================================
+       RESPONSIVE BREAKPOINTS
+       ===================================================================== */
+    @media (max-width: 1024px) {
+      .bento-card-wide {
+        grid-template-columns: 1fr;
       }
 
-      .brand-icon {
-        width: 52px;
-        height: 52px;
+      .bento-card-third {
+        grid-column: span 12;
+      }
+
+      .pipeline-grid,
+      .install-steps,
+      .trust-grid {
+        grid-template-columns: 1fr;
       }
     }
 
-    @media (min-width: 680px) {
-      .page {
-        padding: 56px 24px 64px;
+    @media (max-width: 820px) {
+      .nav-links {
+        display: none;
       }
 
-      .tagline {
-        font-size: 1.125rem;
+      .mobile-menu-toggle {
+        display: inline-flex;
       }
 
-      .screenshot-card {
-        margin-top: 34px;
+      .player-model-badge {
+        display: none;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .container {
+        padding: 0 16px;
       }
 
-      .features {
-        margin-top: 32px;
-        grid-template-columns: repeat(3, 1fr);
-        gap: 16px;
+      .header-inner {
+        gap: 8px;
+      }
+
+      .nav-brand {
+        gap: 8px;
+        min-width: 0;
+      }
+
+      .nav-brand .version-pill {
+        display: none;
+      }
+
+      .header-right {
+        gap: 6px;
+        flex-shrink: 0;
+      }
+
+      .icon-btn,
+      .mobile-menu-toggle {
+        width: 34px;
+        height: 34px;
+      }
+
+      .btn-compact {
+        height: 34px;
+        padding: 0 10px;
+        font-size: 0.78125rem;
+      }
+
+      .hero {
+        padding: 44px 0 64px;
+      }
+
+      .section {
+        padding: 60px 0;
+      }
+
+      .btn-compact-label {
+        display: none;
+      }
+
+      .hero-actions {
+        width: 100%;
+      }
+
+      .hero-actions .btn-primary,
+      .hero-actions .btn-secondary {
+        width: 100%;
+      }
+
+      .stream-columns {
+        grid-template-columns: 1fr;
+      }
+
+      .bento-card,
+      .trust-card,
+      .install-block,
+      .cta-banner {
+        padding: 20px;
+      }
+
+      .player-chrome {
+        padding: 10px 12px;
+        gap: 8px;
+      }
+
+      .player-url-pill {
+        flex: 1 1 auto;
+        justify-content: center;
+        font-size: 0.6875rem;
+        padding: 4px 10px;
+      }
+
+      .player-stage {
+        padding: 10px 10px 0;
+      }
+
+      .timeline-dock {
+        padding: 14px 12px 16px;
+      }
+
+      .demo-skip-btn {
+        width: 100%;
+        justify-content: center;
+      }
+
+      .cta-banner-actions {
+        width: 100%;
+      }
+
+      .cta-banner-actions .btn-primary,
+      .cta-banner-actions .btn-secondary {
+        width: 100%;
+      }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      *,
+      *::before,
+      *::after {
+        transition-duration: 0.01ms !important;
+        animation-duration: 0.01ms !important;
       }
     }
   </style>
 </head>
-<body>
-  <div class="page">
-    <main>
-      <header class="hero">
-        <div class="brand">
-          <img src="assets/icon128.png" alt="Sponsor Skip icon" width="52" height="52" class="brand-icon" />
-          <h1>Sponsor Skip</h1>
-        </div>
+<body id="top">
+  <a class="skip-to-content" href="#main-content">Skip to content</a>
+  <div class="page-backdrop" aria-hidden="true"></div>
+  <div class="page-grid" aria-hidden="true"></div>
 
-        <p class="tagline">
-          A Chrome extension that automatically detects paid sponsor segments in YouTube videos from their captions and shows a &ldquo;Skip sponsor&rdquo; button in the player.
-        </p>
-
-        <div class="cta-row">
-          <!-- Replace href and label with Chrome Web Store link once published -->
-          <a class="cta-button" href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0">Download from GitHub</a>
-          <span class="cta-note">Release v1.0.0 for Google Chrome</span>
-        </div>
-      </header>
-
-      <figure class="screenshot-card">
+  <!-- ===================================================================
+       1. MINIMALIST STICKY HEADER
+       =================================================================== -->
+  <header class="site-header">
+    <div class="container header-inner">
+      <a class="nav-brand" href="#top" aria-label="Sponsor Skip home">
         <img
-          src="assets/player-skip-button.png"
-          alt="Video player showing the Skip sponsor button with remaining seconds in the bottom-right corner"
-          width="1280"
-          height="800"
+          src="./assets/icon128.png"
+          alt="Sponsor Skip icon"
+          width="28"
+          height="28"
+          class="nav-brand-icon"
         />
-      </figure>
+        <span class="nav-brand-name">Sponsor Skip</span>
+        <span class="version-pill">v1.0.0</span>
+      </a>
 
-      <section class="features" aria-label="Key features">
-        <article class="feature">
-          <h2>100% local</h2>
-          <p>Caption analysis and sponsor detection run completely inside your browser, with no external servers, accounts, or tracking.</p>
-        </article>
+      <div class="header-right">
+        <nav class="nav-links" aria-label="Primary navigation">
+          <a class="nav-link" href="#features">Features</a>
+          <a class="nav-link" href="#how-it-works">How it works</a>
+          <a class="nav-link" href="#privacy-models">Privacy &amp; Models</a>
+          <a class="nav-link" href="#install">Install</a>
+        </nav>
 
-        <article class="feature">
-          <h2>English &amp; German</h2>
-          <p>Bundled on-device machine-learning models detect English and German sponsor reads directly from captions, even on brand-new uploads.</p>
-        </article>
+        <a
+          class="icon-btn"
+          href="https://github.com/KelianSchulz/sponsor-skip"
+          target="_blank"
+          rel="noopener noreferrer"
+          aria-label="View Sponsor Skip on GitHub"
+          title="GitHub Repository"
+        >
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M12 0.5C5.65 0.5 0.5 5.65 0.5 12c0 5.08 3.29 9.39 7.86 10.91 0.58 0.11 0.79-0.25 0.79-0.56 0-0.28-0.01-1.02-0.02-2-3.2 0.7-3.88-1.54-3.88-1.54-0.52-1.33-1.28-1.68-1.28-1.68-1.05-0.72 0.08-0.7 0.08-0.7 1.16 0.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36 0.96 0.1-0.75 0.4-1.26 0.73-1.55-2.55-0.29-5.24-1.28-5.24-5.68 0-1.25 0.45-2.28 1.18-3.08-0.12-0.29-0.51-1.46 0.11-3.04 0 0 0.97-0.31 3.17 1.18 0.92-0.26 1.9-0.38 2.88-0.39 0.98 0.01 1.96 0.13 2.88 0.39 2.2-1.49 3.16-1.18 3.16-1.18 0.63 1.58 0.23 2.75 0.12 3.04 0.74 0.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67 0.41 0.36 0.78 1.06 0.78 2.14 0 1.55-0.01 2.79-0.01 3.17 0 0.31 0.21 0.67 0.8 0.56C20.22 21.39 23.5 17.08 23.5 12 23.5 5.65 18.35 0.5 12 0.5Z" />
+          </svg>
+        </a>
 
-        <article class="feature">
-          <h2>You decide with one click</h2>
-          <p>Sponsor Skip never skips automatically; click the <em>Skip sponsor</em> button when it appears to jump to the end of the segment.</p>
-        </article>
-      </section>
-    </main>
+        <a
+          class="btn-compact"
+          href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+          target="_blank"
+          rel="noopener noreferrer"
+        >
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+            <polyline points="7 10 12 15 17 10" />
+            <line x1="12" y1="15" x2="12" y2="3" />
+          </svg>
+          <span>Download <span class="btn-compact-label">v1.0.0</span></span>
+        </a>
 
-    <footer class="footer">
-      <nav class="footer-links" aria-label="Project links">
-        <a href="https://github.com/KelianSchulz/sponsor-skip">GitHub</a>
-        <a href="privacy-policy.html">Privacy Policy</a>
+        <button
+          type="button"
+          class="mobile-menu-toggle"
+          id="mobile-menu-toggle"
+          aria-label="Toggle navigation menu"
+          aria-expanded="false"
+          aria-controls="mobile-nav-drawer"
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+            <line x1="4" y1="7" x2="20" y2="7" />
+            <line x1="4" y1="12" x2="20" y2="12" />
+            <line x1="4" y1="17" x2="20" y2="17" />
+          </svg>
+        </button>
+      </div>
+    </div>
+
+    <div class="mobile-nav-drawer" id="mobile-nav-drawer">
+      <nav class="mobile-nav-list" aria-label="Mobile navigation">
+        <a class="nav-link" href="#features">Features</a>
+        <a class="nav-link" href="#how-it-works">How it works</a>
+        <a class="nav-link" href="#privacy-models">Privacy &amp; Models</a>
+        <a class="nav-link" href="#install">Install</a>
       </nav>
-      <p class="attribution">
-        Open-source &amp; non-commercial (code: MIT). Bundled detection models are derived from
-        <a href="https://sponsor.ajay.app">SponsorBlock</a> labels
-        (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>) and
-        <a href="https://huggingface.co/datasets/ScriptSmith/sponsorblock-youtube-metadata-2024">ScriptSmith</a> caption metadata
-        (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
-      </p>
-    </footer>
-  </div>
+    </div>
+  </header>
+
+  <main id="main-content">
+    <!-- =================================================================
+         2. HERO SECTION & INTERACTIVE PLAYER PREVIEW
+         ================================================================= -->
+    <section class="hero">
+      <div class="container">
+        <div class="hero-copy">
+          <div class="trust-pill">
+            <span class="status-dot" aria-hidden="true"></span>
+            <span>100% On-Device ML</span>
+            <span class="pill-sep" aria-hidden="true">&bull;</span>
+            <span>English &amp; German</span>
+            <span class="pill-sep" aria-hidden="true">&bull;</span>
+            <span>Open Source</span>
+          </div>
+
+          <h1 class="hero-title">
+            Skip YouTube sponsors locally.
+            <span class="hero-title-sub">Even on brand-new uploads.</span>
+          </h1>
+
+          <p class="hero-subline">
+            Sponsor Skip analyzes video captions directly inside your browser and surfaces a subtle
+            &ldquo;Skip sponsor&rdquo; button in the player &mdash; zero external servers, zero tracking,
+            and zero waiting for community timestamps.
+          </p>
+
+          <div class="hero-actions">
+            <a
+              class="btn-primary"
+              href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              <span>Download v1.0.0 for Chrome</span>
+            </a>
+
+            <a
+              class="btn-secondary"
+              href="https://github.com/KelianSchulz/sponsor-skip"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                <path d="M12 0.5C5.65 0.5 0.5 5.65 0.5 12c0 5.08 3.29 9.39 7.86 10.91 0.58 0.11 0.79-0.25 0.79-0.56 0-0.28-0.01-1.02-0.02-2-3.2 0.7-3.88-1.54-3.88-1.54-0.52-1.33-1.28-1.68-1.28-1.68-1.05-0.72 0.08-0.7 0.08-0.7 1.16 0.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36 0.96 0.1-0.75 0.4-1.26 0.73-1.55-2.55-0.29-5.24-1.28-5.24-5.68 0-1.25 0.45-2.28 1.18-3.08-0.12-0.29-0.51-1.46 0.11-3.04 0 0 0.97-0.31 3.17 1.18 0.92-0.26 1.9-0.38 2.88-0.39 0.98 0.01 1.96 0.13 2.88 0.39 2.2-1.49 3.16-1.18 3.16-1.18 0.63 1.58 0.23 2.75 0.12 3.04 0.74 0.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67 0.41 0.36 0.78 1.06 0.78 2.14 0 1.55-0.01 2.79-0.01 3.17 0 0.31 0.21 0.67 0.8 0.56C20.22 21.39 23.5 17.08 23.5 12 23.5 5.65 18.35 0.5 12 0.5Z" />
+              </svg>
+              <span>View on GitHub</span>
+            </a>
+          </div>
+
+          <p class="hero-meta">
+            <span>Manifest V3</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>0 KB Server-Requests</span>
+            <span aria-hidden="true">&middot;</span>
+            <span>MIT Code</span>
+            <span aria-hidden="true">&middot;</span>
+            <a class="hero-meta-link" href="#install">3-step unpack install &darr;</a>
+          </p>
+        </div>
+
+        <!-- Visual Hero Highlight: Interactive Player Preview -->
+        <div class="preview-shell" aria-label="Interactive player preview">
+          <div class="preview-glow" aria-hidden="true"></div>
+
+          <div class="player-window">
+            <div class="player-chrome">
+              <div class="window-dots" aria-hidden="true">
+                <span class="window-dot"></span>
+                <span class="window-dot"></span>
+                <span class="window-dot"></span>
+              </div>
+
+              <div class="player-url-pill">
+                <span>youtube.com/watch</span>
+                <span aria-hidden="true">&middot;</span>
+                <span class="url-fresh-tag">Uploaded 2 min ago</span>
+              </div>
+
+              <div class="player-model-badge">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>ml-v9 &middot; On-Device</span>
+              </div>
+            </div>
+
+            <div class="player-stage">
+              <div class="player-screenshot-wrap">
+                <img
+                  src="./assets/player-skip-button.png"
+                  alt="YouTube video player showing Sponsor Skip's Skip sponsor · 42 s button in the bottom-right corner during a detected sponsor segment from 02:10 to 03:05"
+                  width="1280"
+                  height="800"
+                />
+              </div>
+            </div>
+
+            <!-- Interactive Timeline & Caption Detection Inspector -->
+            <div class="timeline-dock" id="interactive-preview">
+              <div class="timeline-header">
+                <div class="timeline-title-group">
+                  <span class="timeline-label">Interactive Caption Timeline</span>
+                  <span class="timeline-readout" id="preview-time-readout">02:23 / 12:40</span>
+                </div>
+
+                <div class="timeline-presets" role="group" aria-label="Jump to timeline example">
+                  <button type="button" class="preset-btn" data-seek="108">01:48 &middot; Content</button>
+                  <button type="button" class="preset-btn active-sponsor" data-seek="143">02:23 &middot; Sponsor</button>
+                  <button type="button" class="preset-btn" data-seek="185">03:05 &middot; After Skip</button>
+                </div>
+              </div>
+
+              <div class="scrubber-wrap">
+                <input
+                  type="range"
+                  id="preview-scrubber"
+                  class="scrubber-input"
+                  min="0"
+                  max="760"
+                  step="1"
+                  value="143"
+                  aria-label="Preview video timeline"
+                />
+                <div class="scrubber-track" aria-hidden="true">
+                  <div class="scrubber-watched" id="scrubber-watched"></div>
+                  <div class="scrubber-sponsor-zone" title="Detected sponsor segment: 02:10 – 03:05"></div>
+                </div>
+                <div class="scrubber-thumb in-sponsor" id="scrubber-thumb" aria-hidden="true"></div>
+              </div>
+
+              <div class="scrubber-legend">
+                <span>00:00</span>
+                <span class="legend-sponsor-tag">
+                  <span class="legend-swatch" aria-hidden="true"></span>
+                  Detected sponsor block: 02:10 &ndash; 03:05 (55 s)
+                </span>
+                <span>12:40</span>
+              </div>
+
+              <div class="inspector-bar is-sponsor" id="inspector-bar" aria-live="polite">
+                <div class="inspector-caption-col">
+                  <div class="inspector-state-row">
+                    <span class="state-badge sponsor" id="inspector-badge">SPONSOR DETECTED &middot; 02:10&ndash;03:05</span>
+                    <span class="inspector-meta" id="inspector-meta">Local HMM decoder &middot; Button visible</span>
+                  </div>
+                  <p class="inspector-quote" id="inspector-quote">
+                    &ldquo;<mark>Thanks to today&rsquo;s sponsor</mark> for supporting this video&hellip;&rdquo;
+                  </p>
+                </div>
+
+                <button type="button" class="demo-skip-btn" id="demo-skip-btn">
+                  <span>Skip sponsor</span>
+                  <span class="demo-skip-remaining" id="demo-skip-remaining">&middot; 42 s</span>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                    <path d="M5 4l10 8-10 8V4zm12 0h2v16h-2V4z" />
+                  </svg>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         3. BENTO-GRID FOR CORE FEATURES
+         ================================================================= -->
+    <section class="section" id="features">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-eyebrow">Core Features</div>
+          <h2 class="section-title">Engineered for privacy, speed, and zero-day uploads.</h2>
+          <p class="section-subtitle">
+            Every stage of detection runs inside your browser tab with bundled models &mdash; no remote lookups,
+            no community delay, and no jarring auto-skips.
+          </p>
+        </div>
+
+        <div class="bento-grid">
+          <!-- Card 1 (Large): On-Device ML for EN & DE -->
+          <article class="bento-card bento-card-wide">
+            <div>
+              <div class="card-kicker">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>On-Device ML &middot; EN &amp; DE</span>
+              </div>
+              <h3 class="card-title">Instant detection on brand-new uploads &mdash; in English and German.</h3>
+              <p class="card-body">
+                Bundled compact machine-learning + 2-state HMM sequence models (<span class="mono">ml-v9</span> for English,
+                <span class="mono">ml-de-v8</span> for German) scan caption streams locally in milliseconds to pinpoint sponsor boundaries.
+              </p>
+
+              <div class="zero-day-callout">
+                <strong>Zero-day detection without community wait times</strong>
+                <span>
+                  Unlike crowdsourced databases, Sponsor Skip doesn&rsquo;t wait for someone else to watch and submit timestamps first.
+                  Fresh uploads and smaller channels work from minute one.
+                </span>
+              </div>
+            </div>
+
+            <!-- Stylized EN & DE Caption Stream Visualizer -->
+            <div class="stream-panel">
+              <div class="stream-toolbar">
+                <span class="stream-heading">
+                  <span class="status-dot" aria-hidden="true"></span>
+                  <span>Local Caption Classifier</span>
+                </span>
+                <div class="stream-tabs" role="tablist" aria-label="Caption stream language filter">
+                  <button type="button" class="stream-tab active" role="tab" aria-selected="true" data-lang-filter="both">EN + DE</button>
+                  <button type="button" class="stream-tab" role="tab" aria-selected="false" data-lang-filter="en">English</button>
+                  <button type="button" class="stream-tab" role="tab" aria-selected="false" data-lang-filter="de">Deutsch</button>
+                </div>
+              </div>
+
+              <div class="stream-columns" id="stream-columns">
+                <!-- English Stream -->
+                <div class="caption-feed" data-feed="en">
+                  <div class="feed-meta">
+                    <span class="feed-model-tag">EN &middot; ml-v9.json</span>
+                    <span>HMM Viterbi</span>
+                  </div>
+                  <div class="caption-line">
+                    <span class="caption-ts">02:06</span>
+                    <span>&ldquo;&hellip;so memory isolation stays predictable across tabs.&rdquo;</span>
+                  </div>
+                  <div class="caption-sponsor-block">
+                    <div class="caption-sponsor-header">
+                      <span>SPONSOR BLOCK</span>
+                      <span>02:10 &ndash; 03:05</span>
+                    </div>
+                    <div class="caption-sponsor-line">
+                      <span class="caption-ts">02:10</span>
+                      <span>&ldquo;This video is sponsored by&hellip;&rdquo;</span>
+                    </div>
+                    <div class="caption-sponsor-line">
+                      <span class="caption-ts">02:49</span>
+                      <span>&ldquo;Use my link below for 20% off your first plan.&rdquo;</span>
+                    </div>
+                  </div>
+                  <div class="caption-line">
+                    <span class="caption-ts">03:05</span>
+                    <span>&ldquo;Now let&rsquo;s benchmark the service worker latency.&rdquo;</span>
+                  </div>
+                </div>
+
+                <!-- German Stream -->
+                <div class="caption-feed" data-feed="de">
+                  <div class="feed-meta">
+                    <span class="feed-model-tag">DE &middot; ml-de-v8.json</span>
+                    <span>HMM Viterbi</span>
+                  </div>
+                  <div class="caption-line">
+                    <span class="caption-ts">04:11</span>
+                    <span>&ldquo;&hellip;damit bleiben die Ladezeiten konstant niedrig.&rdquo;</span>
+                  </div>
+                  <div class="caption-sponsor-block">
+                    <div class="caption-sponsor-header">
+                      <span>SPONSOR BLOCK</span>
+                      <span>04:15 &ndash; 05:02</span>
+                    </div>
+                    <div class="caption-sponsor-line">
+                      <span class="caption-ts">04:15</span>
+                      <span>&ldquo;Dieses Video wird unterst&uuml;tzt von&hellip;&rdquo;</span>
+                    </div>
+                    <div class="caption-sponsor-line">
+                      <span class="caption-ts">04:50</span>
+                      <span>&ldquo;Mit dem Code in der Videobeschreibung spart ihr&hellip;&rdquo;</span>
+                    </div>
+                  </div>
+                  <div class="caption-line">
+                    <span class="caption-ts">05:02</span>
+                    <span>&ldquo;Schauen wir uns jetzt das n&auml;chste Beispiel an.&rdquo;</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 2: 100% Local & Zero Tracking -->
+          <article class="bento-card bento-card-third">
+            <div>
+              <div class="card-kicker">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>Privacy-First</span>
+              </div>
+              <h3 class="card-title">100% local &amp; zero tracking.</h3>
+              <p class="card-body">
+                Caption parsing, ML inference, and a 200-video timestamp cache stay completely inside Chrome.
+                Raw transcripts are never saved and nothing leaves your browser.
+              </p>
+            </div>
+
+            <div class="metric-stack">
+              <div class="metric-row">
+                <span class="metric-val">0 External Servers</span>
+                <span class="metric-desc">0 KB requests</span>
+              </div>
+              <div class="metric-row">
+                <span class="metric-val">0 Accounts</span>
+                <span class="metric-desc">No sign-up</span>
+              </div>
+              <div class="metric-row">
+                <span class="metric-val">0 Telemetry</span>
+                <span class="metric-desc">No tracking</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 3: Full Control with One Click -->
+          <article class="bento-card bento-card-third">
+            <div>
+              <div class="card-kicker neutral">Manual Control</div>
+              <h3 class="card-title">You decide with one click.</h3>
+              <p class="card-body">
+                Sponsor Skip never auto-skips behind your back. When confident, it displays a subtle
+                &ldquo;Skip sponsor&rdquo; button with remaining seconds &mdash; tuned conservatively so you don&rsquo;t miss real content.
+              </p>
+            </div>
+
+            <div class="control-stage">
+              <div class="mini-player-corner">
+                <div class="static-skip-pill" aria-hidden="true">
+                  <span>Skip sponsor</span>
+                  <span class="mono">&middot; 42 s</span>
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor">
+                    <path d="M5 4l10 8-10 8V4zm12 0h2v16h-2V4z" />
+                  </svg>
+                </div>
+              </div>
+              <div class="jump-flow">
+                <span>02:23</span>
+                <span class="jump-arrow" aria-hidden="true"></span>
+                <span>1 click</span>
+                <span class="jump-arrow" aria-hidden="true"></span>
+                <span class="jump-target">03:05</span>
+              </div>
+            </div>
+          </article>
+
+          <!-- Card 4: Built for Real YouTube Playback -->
+          <article class="bento-card bento-card-third">
+            <div>
+              <div class="card-kicker neutral">YouTube Integration</div>
+              <h3 class="card-title">Works quietly across YouTube.</h3>
+              <p class="card-body">
+                Detects explicit creator chapters (<em>Sponsor</em>, <em>Werbung</em>, <em>Ad Read</em>),
+                works even with player subtitles off, skips Shorts &amp; livestreams automatically, and shows detected segments in the toolbar popup.
+              </p>
+            </div>
+
+            <div class="popup-mock" aria-hidden="true">
+              <div class="popup-mock-head">
+                <span class="popup-mock-brand">
+                  <img src="./assets/icon128.png" alt="" width="18" height="18" style="border-radius:4px;" />
+                  <span>Sponsor Skip</span>
+                </span>
+                <span class="popup-toggle-pill"></span>
+              </div>
+              <div class="popup-seg-row">
+                <span class="popup-seg-time">02:10 &ndash; 03:05</span>
+                <span class="popup-seg-badge">ml-v9 &middot; Local</span>
+              </div>
+              <div class="popup-tags">
+                <span class="mini-chip">CC-off support</span>
+                <span class="mini-chip">Creator chapters</span>
+                <span class="mini-chip">Shorts-safe</span>
+              </div>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         4. HOW IT WORKS & QUICK INSTALL (3 STEPS)
+         ================================================================= -->
+    <section class="section" id="how-it-works">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-eyebrow">How It Works &amp; Install</div>
+          <h2 class="section-title">From captions to one-click skip &mdash; installed in 30 seconds.</h2>
+          <p class="section-subtitle">
+            Everything runs inside Chrome&rsquo;s Manifest V3 service worker with no local Python backend or account setup required.
+          </p>
+        </div>
+
+        <!-- 3-stage local pipeline -->
+        <div class="pipeline-grid" aria-label="How Sponsor Skip works locally">
+          <div class="pipeline-card">
+            <span class="pipeline-step-num" aria-hidden="true">01</span>
+            <h3>Read captions in memory</h3>
+            <p>
+              When you open a YouTube watch page, Sponsor Skip captures the original-language caption track and chapter markers locally in memory &mdash; even if CC is switched off.
+            </p>
+          </div>
+          <div class="pipeline-card">
+            <span class="pipeline-step-num" aria-hidden="true">02</span>
+            <h3>Classify on-device</h3>
+            <p>
+              The extension runs bundled TF-IDF + 2-state HMM sequence decoding (<span class="mono">ml-v9</span> / <span class="mono">ml-de-v8</span>) with <span class="mono">0 KB</span> of external server requests.
+            </p>
+          </div>
+          <div class="pipeline-card">
+            <span class="pipeline-step-num" aria-hidden="true">03</span>
+            <h3>Skip on your terms</h3>
+            <p>
+              During a confident sponsor read, a clean &ldquo;Skip sponsor &middot; XX s&rdquo; button fades in at the bottom right. Click once to jump to the end; ignore it to keep watching.
+            </p>
+          </div>
+        </div>
+
+        <!-- 3-Step Chrome Quick Install -->
+        <div class="install-block" id="install">
+          <div class="install-header">
+            <div>
+              <span class="version-pill">GitHub Release v1.0.0 &middot; Standalone Chrome Package (~1.25 MB)</span>
+              <h3>Quick Install for Google Chrome</h3>
+              <p>
+                Sponsor Skip is distributed directly via GitHub Releases while open-source. Load the standalone build in three quick steps &mdash; no build tools required.
+              </p>
+            </div>
+            <a
+              class="btn-primary"
+              href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>Get Release v1.0.0</span>
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M7 17L17 7" />
+                <path d="M7 7h10v10" />
+              </svg>
+            </a>
+          </div>
+
+          <ol class="install-steps">
+            <li class="install-step">
+              <div>
+                <div class="step-badge-row">
+                  <span class="step-number-large">01</span>
+                  <span class="step-tag">Download &amp; Unzip</span>
+                </div>
+                <h4>Download Release v1.0.0</h4>
+                <p>
+                  Download the standalone Chrome extension ZIP from GitHub Releases and extract it to a permanent folder on your computer.
+                </p>
+              </div>
+              <a
+                class="step-action-link"
+                href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>Open GitHub Release v1.0.0</span>
+                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
+                  <polyline points="15 3 21 3 21 9" />
+                  <line x1="10" y1="14" x2="21" y2="3" />
+                </svg>
+              </a>
+            </li>
+
+            <li class="install-step">
+              <div>
+                <div class="step-badge-row">
+                  <span class="step-number-large">02</span>
+                  <span class="step-tag">Chrome Extensions</span>
+                </div>
+                <h4>Enable Developer Mode</h4>
+                <p>
+                  Open <span class="mono">chrome://extensions</span> in Google Chrome and switch on <strong>Developer mode</strong> in the top-right corner.
+                </p>
+              </div>
+              <div style="display:flex; flex-direction:column; gap:8px;">
+                <div class="copy-box">
+                  <code class="copy-code">chrome://extensions</code>
+                  <button
+                    type="button"
+                    class="copy-btn"
+                    id="copy-extensions-url"
+                    data-copy-text="chrome://extensions"
+                  >
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
+                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+                    </svg>
+                    <span>Copy URL</span>
+                  </button>
+                </div>
+                <div class="devmode-hint" aria-hidden="true">
+                  <span>Developer mode</span>
+                  <span class="devmode-switch">ON &bull; Top right</span>
+                </div>
+                <span class="sr-only" id="copy-live-status" aria-live="polite"></span>
+              </div>
+            </li>
+
+            <li class="install-step">
+              <div>
+                <div class="step-badge-row">
+                  <span class="step-number-large">03</span>
+                  <span class="step-tag">Ready to Watch</span>
+                </div>
+                <h4>Click &ldquo;Load unpacked&rdquo;</h4>
+                <p>
+                  Click <strong>Load unpacked</strong>, select the unzipped folder, and open any YouTube video with captions. No accounts, API keys, or settings required.
+                </p>
+              </div>
+              <div class="devmode-hint">
+                <span>Status</span>
+                <span class="devmode-switch">Active on youtube.com</span>
+              </div>
+            </li>
+          </ol>
+
+          <div class="source-build-strip">
+            <div class="source-build-label">
+              <strong>Prefer building from source?</strong> Requires Node.js 20+ &mdash; outputs <span class="mono">dist/store/</span>.
+            </div>
+            <div class="source-cmd-wrap">
+              <code>git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; npm run build:store</code>
+              <button
+                type="button"
+                class="copy-btn"
+                id="copy-build-cmd"
+                data-copy-text="git clone https://github.com/KelianSchulz/sponsor-skip.git && npm run build:store"
+              >
+                <span>Copy</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         5. TRANSPARENCY, OPEN SOURCE & ATTRIBUTION
+         ================================================================= -->
+    <section class="section" id="privacy-models">
+      <div class="container">
+        <div class="section-header">
+          <div class="section-eyebrow">Transparency &amp; Open Source</div>
+          <h2 class="section-title">Auditable code, strict privacy, and clear model attribution.</h2>
+          <p class="section-subtitle">
+            Sponsor Skip is built as a transparent, non-commercial open-source project with minimal Chrome permissions and documented training sources.
+          </p>
+        </div>
+
+        <div class="trust-grid">
+          <!-- Privacy Architecture -->
+          <article class="trust-card">
+            <div>
+              <div class="card-kicker">
+                <span class="status-dot" aria-hidden="true"></span>
+                <span>Privacy &amp; Permissions</span>
+              </div>
+              <h3>Strictly on-device browser execution</h3>
+              <ul class="trust-list">
+                <li>
+                  <strong>Minimal Manifest V3 permissions:</strong> Uses only <code>storage</code> and <code>activeTab</code>, with content scripts scoped strictly to <code>https://www.youtube.com/*</code>.
+                </li>
+                <li>
+                  <strong>Zero data transmission:</strong> No developer servers, no third-party APIs, no cookies, no telemetry, and no browsing history collection.
+                </li>
+                <li>
+                  <strong>Lightweight local cache:</strong> Only your on/off toggle and detected <code>{start, end}</code> timestamps for up to 200 recent videos are stored in <code>chrome.storage.local</code>. Raw transcripts are never written to disk.
+                </li>
+              </ul>
+            </div>
+
+            <div class="trust-card-footer">
+              <a class="policy-link-btn" href="./privacy-policy.html">
+                <span>Read full Privacy Policy</span>
+                <span aria-hidden="true">&rarr;</span>
+              </a>
+              <span class="version-pill">Zero Telemetry</span>
+            </div>
+          </article>
+
+          <!-- Open Source & Dataset Attribution -->
+          <article class="trust-card">
+            <div>
+              <div class="card-kicker neutral">Licenses &amp; Models</div>
+              <h3>Open-source &amp; non-commercial attribution</h3>
+              <ul class="trust-list">
+                <li>
+                  <strong>Source code (MIT License):</strong> The full extension and training pipeline are open source under the
+                  <a class="inline-link" href="https://github.com/KelianSchulz/sponsor-skip/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>.
+                </li>
+                <li>
+                  <strong>Training labels (SponsorBlock):</strong> Bundled on-device models (<code>ml-v9.json</code> &amp; <code>ml-de-v8.json</code>) are derived from
+                  <a class="inline-link" href="https://sponsor.ajay.app" target="_blank" rel="noopener noreferrer">SponsorBlock</a> labels under
+                  <a class="inline-link" href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>.
+                  Accordingly, the models and packaged extension are distributed strictly <strong>non-commercially</strong> with attribution and share-alike.
+                </li>
+                <li>
+                  <strong>Caption metadata (ScriptSmith):</strong> External English training captions are derived from
+                  <a class="inline-link" href="https://huggingface.co/datasets/ScriptSmith/sponsorblock-youtube-metadata-2024" target="_blank" rel="noopener noreferrer">ScriptSmith/sponsorblock-youtube-metadata-2024</a>
+                  under <a class="inline-link" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>.
+                </li>
+              </ul>
+            </div>
+
+            <div class="trust-card-footer">
+              <div class="license-pills">
+                <a class="license-pill" href="https://github.com/KelianSchulz/sponsor-skip/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">Code: MIT</a>
+                <a class="license-pill" href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">Models: CC BY-NC-SA 4.0</a>
+                <a class="license-pill" href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">Metadata: CC BY 4.0</a>
+              </div>
+            </div>
+          </article>
+        </div>
+
+        <div class="scope-note">
+          <span class="scope-note-label">Honest Scope</span>
+          <p>
+            Videos must have captions available to be analyzed; YouTube Shorts and livestreams are skipped automatically.
+            Because detection is tuned conservatively to avoid false alarms during normal content, subtle or uncaptioned sponsor reads can occasionally be missed.
+          </p>
+        </div>
+      </div>
+    </section>
+
+    <!-- =================================================================
+         6. FINAL CTA BANNER
+         ================================================================= -->
+    <section class="cta-banner-section" aria-label="Download Sponsor Skip">
+      <div class="container">
+        <div class="cta-banner">
+          <div>
+            <h2>Skip sponsors without leaving your browser.</h2>
+            <p>
+              Free, open-source, and 100% local on-device detection for English and German YouTube videos.
+            </p>
+          </div>
+          <div class="cta-banner-actions">
+            <a
+              class="btn-primary"
+              href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>Download v1.0.0 for Chrome</span>
+            </a>
+            <a
+              class="btn-secondary"
+              href="https://github.com/KelianSchulz/sponsor-skip"
+              target="_blank"
+              rel="noopener noreferrer"
+            >
+              <span>View on GitHub</span>
+            </a>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ===================================================================
+       CLEAN FOOTER
+       =================================================================== -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div class="footer-brand">
+          <img src="./assets/icon128.png" alt="Sponsor Skip icon" width="24" height="24" />
+          <span class="footer-brand-title">Sponsor Skip</span>
+          <span class="version-pill">v1.0.0</span>
+        </div>
+
+        <nav class="footer-nav" aria-label="Footer links">
+          <a href="https://github.com/KelianSchulz/sponsor-skip" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
+          <a href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Release v1.0.0</a>
+          <a href="https://github.com/KelianSchulz/sponsor-skip/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
+          <a href="./privacy-policy.html">Privacy Policy</a>
+          <a href="https://github.com/KelianSchulz/sponsor-skip/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>
+        </nav>
+      </div>
+
+      <div class="footer-bottom">
+        <p>
+          <strong>Sponsor Skip &mdash; Local Sponsor Detection for YouTube.</strong>
+          Open-source &amp; non-commercial (code:
+          <a href="https://github.com/KelianSchulz/sponsor-skip/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>).
+        </p>
+        <p>
+          Bundled detection models are derived from
+          <a href="https://sponsor.ajay.app" target="_blank" rel="noopener noreferrer">SponsorBlock</a> labels
+          (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="noopener noreferrer">CC BY-NC-SA 4.0</a>) and
+          <a href="https://huggingface.co/datasets/ScriptSmith/sponsorblock-youtube-metadata-2024" target="_blank" rel="noopener noreferrer">ScriptSmith</a> caption metadata
+          (<a href="https://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener noreferrer">CC BY 4.0</a>).
+        </p>
+      </div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      "use strict";
+
+      /* -----------------------------------------------------------------
+         1. Mobile Navigation Drawer Toggle
+         ----------------------------------------------------------------- */
+      var menuToggle = document.getElementById("mobile-menu-toggle");
+      var mobileDrawer = document.getElementById("mobile-nav-drawer");
+
+      if (menuToggle && mobileDrawer) {
+        menuToggle.addEventListener("click", function () {
+          var isOpen = mobileDrawer.classList.toggle("open");
+          menuToggle.setAttribute("aria-expanded", String(isOpen));
+        });
+
+        var drawerLinks = mobileDrawer.querySelectorAll("a");
+        for (var i = 0; i < drawerLinks.length; i++) {
+          drawerLinks[i].addEventListener("click", function () {
+            mobileDrawer.classList.remove("open");
+            menuToggle.setAttribute("aria-expanded", "false");
+          });
+        }
+      }
+
+      /* -----------------------------------------------------------------
+         2. Interactive Hero Player Timeline & One-Click Skip Demo
+         ----------------------------------------------------------------- */
+      var TOTAL_SEC = 760; // 12:40
+      var SPONSOR_START = 130; // 02:10
+      var SPONSOR_END = 185; // 03:05
+
+      var scrubber = document.getElementById("preview-scrubber");
+      var watchedBar = document.getElementById("scrubber-watched");
+      var thumbEl = document.getElementById("scrubber-thumb");
+      var timeReadout = document.getElementById("preview-time-readout");
+      var inspectorBar = document.getElementById("inspector-bar");
+      var inspectorBadge = document.getElementById("inspector-badge");
+      var inspectorMeta = document.getElementById("inspector-meta");
+      var inspectorQuote = document.getElementById("inspector-quote");
+      var skipBtn = document.getElementById("demo-skip-btn");
+      var skipRemaining = document.getElementById("demo-skip-remaining");
+      var presetBtns = document.querySelectorAll(".preset-btn[data-seek]");
+
+      function formatTime(totalSeconds) {
+        var clamped = Math.max(0, Math.min(TOTAL_SEC, Math.round(totalSeconds)));
+        var mins = Math.floor(clamped / 60);
+        var secs = clamped % 60;
+        var minStr = mins < 10 ? "0" + mins : String(mins);
+        var secStr = secs < 10 ? "0" + secs : String(secs);
+        return minStr + ":" + secStr;
+      }
+
+      function setQuote(beforeText, markedText, afterText) {
+        inspectorQuote.textContent = "";
+        inspectorQuote.appendChild(document.createTextNode(beforeText));
+        if (markedText) {
+          var mark = document.createElement("mark");
+          mark.textContent = markedText;
+          inspectorQuote.appendChild(mark);
+        }
+        if (afterText) {
+          inspectorQuote.appendChild(document.createTextNode(afterText));
+        }
+      }
+
+      function renderTimeline(seconds, justSkipped, savedSeconds) {
+        var t = Math.max(0, Math.min(TOTAL_SEC, Number(seconds)));
+        var pct = (t / TOTAL_SEC) * 100;
+        var inSponsor = t >= SPONSOR_START && t < SPONSOR_END;
+
+        scrubber.value = String(t);
+        watchedBar.style.width = pct.toFixed(3) + "%";
+        thumbEl.style.left = pct.toFixed(3) + "%";
+        thumbEl.classList.toggle("in-sponsor", inSponsor);
+        timeReadout.textContent = formatTime(t) + " / 12:40";
+
+        for (var j = 0; j < presetBtns.length; j++) {
+          var btn = presetBtns[j];
+          var target = Number(btn.getAttribute("data-seek"));
+          var isMatch = Math.abs(target - t) <= 3;
+          btn.classList.remove("active", "active-sponsor");
+          if (isMatch) {
+            btn.classList.add(inSponsor ? "active-sponsor" : "active");
+          }
+        }
+
+        if (inSponsor) {
+          var rem = Math.max(1, SPONSOR_END - t);
+          inspectorBar.classList.add("is-sponsor");
+          inspectorBadge.className = "state-badge sponsor";
+          inspectorBadge.textContent = "SPONSOR DETECTED \u00B7 02:10\u201303:05";
+          inspectorMeta.textContent = "Local HMM decoder \u00B7 Button visible";
+
+          if (t < 155) {
+            setQuote("\u201C", "Thanks to today\u2019s sponsor", " for supporting this video\u2026\u201D");
+          } else {
+            setQuote("\u201CClick the ", "link in the description", " for 20% off your first year\u2026\u201D");
+          }
+
+          skipBtn.disabled = false;
+          skipRemaining.textContent = "\u00B7 " + rem + " s";
+        } else if (justSkipped) {
+          inspectorBar.classList.remove("is-sponsor");
+          inspectorBadge.className = "state-badge skipped";
+          inspectorBadge.textContent = "SKIPPED TO 03:05 \u00B7 SAVED " + savedSeconds + " s";
+          inspectorMeta.textContent = "1-click manual control \u00B7 Back to content";
+          setQuote("\u201CNow back to browser architecture and memory isolation across tabs\u2026\u201D", "", "");
+          skipBtn.disabled = true;
+          skipRemaining.textContent = "\u00B7 Hidden";
+        } else {
+          inspectorBar.classList.remove("is-sponsor");
+          inspectorBadge.className = "state-badge";
+          inspectorBadge.textContent = "VIDEO CONTENT \u00B7 QUIET MODE";
+          inspectorMeta.textContent = "Button stays hidden during normal playback";
+
+          if (t < SPONSOR_START) {
+            setQuote("\u201CModern browsers isolate each tab\u2019s process to keep latency low\u2026\u201D", "", "");
+          } else {
+            setQuote("\u201CNow back to browser architecture and memory isolation across tabs\u2026\u201D", "", "");
+          }
+
+          skipBtn.disabled = true;
+          skipRemaining.textContent = "\u00B7 Hidden";
+        }
+      }
+
+      if (scrubber && skipBtn) {
+        scrubber.addEventListener("input", function () {
+          renderTimeline(Number(scrubber.value), false, 0);
+        });
+
+        for (var k = 0; k < presetBtns.length; k++) {
+          presetBtns[k].addEventListener("click", function () {
+            renderTimeline(Number(this.getAttribute("data-seek")), false, 0);
+          });
+        }
+
+        skipBtn.addEventListener("click", function () {
+          var current = Number(scrubber.value);
+          var saved = Math.max(1, SPONSOR_END - current);
+          renderTimeline(SPONSOR_END, true, saved);
+        });
+
+        renderTimeline(143, false, 0);
+      }
+
+      /* -----------------------------------------------------------------
+         3. Bento Card 1: EN / DE Caption Stream Filter Tabs
+         ----------------------------------------------------------------- */
+      var langTabs = document.querySelectorAll(".stream-tab[data-lang-filter]");
+      var streamColumns = document.getElementById("stream-columns");
+      var enFeed = document.querySelector('[data-feed="en"]');
+      var deFeed = document.querySelector('[data-feed="de"]');
+
+      for (var tIdx = 0; tIdx < langTabs.length; tIdx++) {
+        langTabs[tIdx].addEventListener("click", function () {
+          var mode = this.getAttribute("data-lang-filter");
+          for (var m = 0; m < langTabs.length; m++) {
+            var isSelected = langTabs[m] === this;
+            langTabs[m].classList.toggle("active", isSelected);
+            langTabs[m].setAttribute("aria-selected", String(isSelected));
+          }
+          if (enFeed && deFeed && streamColumns) {
+            enFeed.hidden = mode === "de";
+            deFeed.hidden = mode === "en";
+            streamColumns.classList.toggle("single-col", mode !== "both");
+          }
+        });
+      }
+
+      /* -----------------------------------------------------------------
+         4. Copy-to-Clipboard Helpers (chrome://extensions & build command)
+         ----------------------------------------------------------------- */
+      var liveStatus = document.getElementById("copy-live-status");
+
+      function copyTextWithFallback(text) {
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+          return navigator.clipboard.writeText(text).catch(function () {
+            fallbackCopy(text);
+          });
+        }
+        fallbackCopy(text);
+        return Promise.resolve();
+      }
+
+      function fallbackCopy(text) {
+        var ta = document.createElement("textarea");
+        ta.value = text;
+        ta.setAttribute("readonly", "");
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try {
+          document.execCommand("copy");
+        } catch (err) {
+          /* Ignore clipboard error in restricted headless contexts */
+        }
+        document.body.removeChild(ta);
+      }
+
+      var copyButtons = document.querySelectorAll(".copy-btn[data-copy-text]");
+      for (var cIdx = 0; cIdx < copyButtons.length; cIdx++) {
+        (function (btn) {
+          var labelSpan = btn.querySelector("span");
+          var defaultLabel = labelSpan ? labelSpan.textContent : "Copy";
+          var resetTimer = null;
+
+          btn.addEventListener("click", function () {
+            var text = btn.getAttribute("data-copy-text") || "";
+            copyTextWithFallback(text).then(function () {
+              btn.classList.add("copied");
+              if (labelSpan) {
+                labelSpan.textContent = "Copied!";
+              }
+              if (liveStatus) {
+                liveStatus.textContent = "Copied " + text + " to clipboard.";
+              }
+              if (resetTimer) {
+                clearTimeout(resetTimer);
+              }
+              resetTimer = setTimeout(function () {
+                btn.classList.remove("copied");
+                if (labelSpan) {
+                  labelSpan.textContent = defaultLabel;
+                }
+              }, 2000);
+            });
+          });
+        })(copyButtons[cIdx]);
+      }
+    })();
+  </script>
 </body>
 </html>
