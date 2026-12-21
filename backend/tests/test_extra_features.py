@@ -41,3 +41,38 @@ def test_compute_extra_features_position_anchors_and_chapters():
     assert causal_rows[2][4] == 0.0
     assert causal_rows[2][6] == 0.0
     assert causal_rows[2][5] > 0.7
+
+
+def test_gated_prox_after_intro_stops_after_cta_cluster_and_transition():
+    snippets = [
+        {"text": "this video is sponsored by Acme", "start": 100.0, "duration": 4.0},
+        {"text": "product details in the middle", "start": 115.0, "duration": 4.0},
+        {"text": "use my code SAVE for 20% off", "start": 125.0, "duration": 4.0},
+        {"text": "click the link in the description", "start": 130.0, "duration": 4.0},
+        {"text": "normal content right after cta", "start": 145.0, "duration": 4.0},
+        {"text": "this video is brought to you by Beta", "start": 300.0, "duration": 4.0},
+        {"text": "beta does great things", "start": 310.0, "duration": 4.0},
+        {"text": "now let's get back to the video", "start": 320.0, "duration": 4.0},
+        {"text": "more normal content after transition", "start": 330.0, "duration": 4.0},
+    ]
+    hits = keyword_detector.find_anchor_hits(snippets)
+    transitions = keyword_detector.find_transition_indices(snippets)
+    assert 7 in transitions
+
+    gated = extra_features.compute_extra_features(
+        snippets, hits, video_duration=600.0, prox_mode="gated", transition_indices=transitions
+    )
+    # Inside ad and contiguous CTA cluster (125..134): prox_after_intro stays active.
+    assert gated[1][4] > 0.8
+    assert gated[3][4] > 0.7
+    # After contiguous CTA cluster ends (t=147 > 134): prox_after_intro drops to 0.
+    assert gated[4][4] == 0.0
+    # Second intro: active before transition (t=312), 0 at and after transition (t=322, 332).
+    assert gated[6][4] > 0.8
+    assert gated[7][4] == 0.0
+    assert gated[8][4] == 0.0
+
+    # prox_mode="off" permanently zeroes prox_after_intro everywhere.
+    off = extra_features.compute_extra_features(snippets, hits, video_duration=600.0, prox_mode="off")
+    for row in off:
+        assert row[4] == 0.0

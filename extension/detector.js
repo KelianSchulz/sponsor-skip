@@ -4,7 +4,7 @@
 
 const KEYWORD_DETECTOR_VERSION = 8;
 const KEYWORD_METHOD_NAME = "keyword-v" + KEYWORD_DETECTOR_VERSION;
-const ML_DEFAULT_METHOD_NAME = "ml-v8";
+const ML_DEFAULT_METHOD_NAME = "ml-v9";
 const ML_DE_DEFAULT_METHOD_NAME = "ml-de-v8";
 
 // Controls whether German keyword detection is active in the Store build.
@@ -74,6 +74,19 @@ const WEAK_PATTERNS = [
   "\\bwerbung\\b",
 ];
 
+// Same pattern strings as TRANSITION_PATTERNS in backend/keyword_detector.py (parity-tested).
+const TRANSITION_PATTERNS = [
+  "\\b(back to|on with|onto) (the |this |today's |our |my )?(video|show|episode|story|topic|list|countdown|build|review|main event|content)\\b",
+  "\\b(let's|lets|let us) (get |jump |dive |head |go )?(right )?(back|into it|into the video|started|begin)\\b",
+  "\\bwith (all )?that (out of the way|being said|said)\\b",
+  "^(and )?anyways?\\b",
+  "\\banyways? (back|let's|lets|now|moving|on|today|here|we)\\b",
+  "^(so|alright|all right|okay|ok|now) (let's|lets|back to|moving on|on with|today we|in today's|in this video|without further ado|with that|anyways?|first|here's|here is)\\b",
+  "^(hi|hey|hello) (everyone|everybody|guys|folks|there|friends)\\b",
+  "\\bwelcome (back )?to (the|my|another|this|today's)\\b",
+  "\\bwithout further ado\\b",
+];
+
 const EXPLICIT_STOP_PHRASES = [
   "werbung ende",
   "end of advertisement",
@@ -93,6 +106,7 @@ function compilePythonPattern(pattern) {
 const INTRO_REGEXES = INTRO_PATTERNS.map(compilePythonPattern);
 const CTA_REGEXES = CTA_PATTERNS.map(compilePythonPattern);
 const WEAK_REGEXES = WEAK_PATTERNS.map(compilePythonPattern);
+const TRANSITION_REGEXES = TRANSITION_PATTERNS.map(compilePythonPattern);
 
 const SPONSOR_KEYWORDS = INTRO_PATTERNS.concat(CTA_PATTERNS, WEAK_PATTERNS);
 
@@ -346,6 +360,22 @@ function findAnchorHits(snippets) {
     }
   }
   return hits;
+}
+
+function findTransitionIndices(snippets) {
+  const indices = [];
+  for (let index = 0; index < snippets.length; index += 1) {
+    const own = normalizeText(snippets[index].text);
+    if (!own) {
+      continue;
+    }
+    const following = index + 1 < snippets.length ? normalizeText(snippets[index + 1].text) : "";
+    const joined = following ? own + " " + following : own;
+    if (startsInFirstPart(TRANSITION_REGEXES, joined, own.length)) {
+      indices.push(index);
+    }
+  }
+  return indices;
 }
 
 function hasExplicitStop(text) {
@@ -679,6 +709,8 @@ const EXTRA_FEATURE_NAMES = [
 const ANCHOR_PROXIMITY_WINDOW_SECONDS = 150.0;
 const ANCHOR_TOLERANCE_SECONDS = 4.0;
 const BRACKET_INTRO_LEAD_SECONDS = 2.0;
+const CTA_CLUSTER_MAX_GAP_SECONDS = 10.0;
+const MIN_TRANSITION_AFTER_INTRO_SECONDS = 4.0;
 
 function effectiveVideoDuration(snippets, videoDuration, chapters) {
   let duration = 1.0;
@@ -746,16 +778,88 @@ function sponsorChapterIntervals(chapters) {
   return intervals;
 }
 
-function computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, causal) {
+function introClosingTimes(introTimes, ctaTimes, transitionTimes) {
+  const closings = [];
+  for (const intro of introTimes) {
+    const introStart = intro[0];
+    let ctaClosing = null;
+    for (const cta of ctaTimes) {
+      const ctaStart = cta[0];
+      const ctaEnd = cta[1];
+      if (ctaStart < introStart) {
+        continue;
+      }
+      if (ctaClosing === null) {
+        ctaClosing = ctaEnd;
+      } else if (ctaStart - ctaClosing <= CTA_CLUSTER_MAX_GAP_SECONDS) {
+        ctaClosing = Math.max(ctaClosing, ctaEnd);
+      } else {
+        break;
+      }
+    }
+    let closing = ctaClosing;
+    for (const transitionStart of transitionTimes) {
+      if (transitionStart >= introStart + MIN_TRANSITION_AFTER_INTRO_SECONDS) {
+        if (closing === null || transitionStart < closing) {
+          closing = transitionStart;
+        }
+        break;
+      }
+    }
+    closings.push(closing);
+  }
+  return closings;
+}
+
+function buildGatedIntroCtaBrackets(introTimes, ctaTimes, closings) {
+  const brackets = [];
+  for (let i = 0; i < introTimes.length; i += 1) {
+    const introStart = introTimes[i][0];
+    const closing = closings[i];
+    let bestCta = null;
+    for (const cta of ctaTimes) {
+      if (cta[0] >= introStart && cta[0] - introStart <= ANCHOR_PROXIMITY_WINDOW_SECONDS) {
+        if (closing !== null && cta[0] > closing) {
+          break;
+        }
+        bestCta = cta;
+        break;
+      }
+    }
+    if (bestCta !== null) {
+      let bracketEnd = bestCta[1];
+      if (closing !== null) {
+        bracketEnd = Math.min(bracketEnd, closing);
+      }
+      brackets.push([Math.max(0.0, introStart - BRACKET_INTRO_LEAD_SECONDS), bracketEnd]);
+    }
+  }
+  return brackets;
+}
+
+function computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, causal, proxMode, transitionIndices) {
   if (!Array.isArray(snippets) || snippets.length === 0) {
     return [];
   }
   const isCausal = Boolean(causal);
+  const mode = proxMode || "v8";
   const duration = effectiveVideoDuration(snippets, videoDuration, chapters);
   const introTimes = anchorTimes(snippets, anchorHits, "intro");
   const ctaTimes = anchorTimes(snippets, anchorHits, "cta");
-  const brackets = buildIntroCtaBrackets(introTimes, ctaTimes);
+  let brackets = buildIntroCtaBrackets(introTimes, ctaTimes);
   const chapterIntervals = sponsorChapterIntervals(chapters);
+  let closings = new Array(introTimes.length).fill(null);
+  if (mode === "gated") {
+    const transitionTimes = [];
+    for (const idx of transitionIndices || []) {
+      transitionTimes.push(Number(snippets[idx].start));
+    }
+    transitionTimes.sort(function (a, b) {
+      return a - b;
+    });
+    closings = introClosingTimes(introTimes, ctaTimes, transitionTimes);
+    brackets = buildGatedIntroCtaBrackets(introTimes, ctaTimes, closings);
+  }
 
   const rows = [];
   for (const snippet of snippets) {
@@ -772,9 +876,13 @@ function computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, cau
     const posLateEnd = relPos >= 0.92 ? 1.0 : 0.0;
 
     let proxAfterIntro = 0.0;
-    if (!isCausal) {
-      for (const intro of introTimes) {
-        const introStart = intro[0];
+    if (!isCausal && mode !== "off") {
+      for (let introIdx = 0; introIdx < introTimes.length; introIdx += 1) {
+        const introStart = introTimes[introIdx][0];
+        const closing = closings[introIdx];
+        if (closing !== null && midpoint > closing) {
+          continue;
+        }
         if (introStart <= midpoint + ANCHOR_TOLERANCE_SECONDS) {
           const gap = Math.max(0.0, midpoint - introStart);
           if (gap <= ANCHOR_PROXIMITY_WINDOW_SECONDS) {
@@ -1087,6 +1195,102 @@ function adjustSegmentsWithAnchors(snippets, segments, anchorHits) {
   return result;
 }
 
+const EARLY_SEGMENT_START_SECONDS = 30;
+const TRANSITION_MIN_OFFSET_SECONDS = 5;
+const NON_SPEECH_MARKERS = new Set(["music", "musik", "applause", "laughter"]);
+
+function isNonSpeechSnippet(snippet) {
+  const normalized = normalizeText(snippet.text);
+  return normalized === "" || NON_SPEECH_MARKERS.has(normalized);
+}
+
+function capSegmentsAfterCta(
+  snippets,
+  segments,
+  anchorHits,
+  maxAfterCtaSeconds,
+  maxAfterCtaEarlySeconds,
+  transitionIndices,
+  transitionCut,
+  earlyPauseCutSeconds
+) {
+  const ctaTimes = anchorTimes(snippets, anchorHits, "cta");
+  const transitionTimes = [];
+  for (const idx of transitionIndices || []) {
+    transitionTimes.push(Number(snippets[idx].start));
+  }
+  transitionTimes.sort(function (a, b) {
+    return a - b;
+  });
+  const cutMode = transitionCut || "off";
+
+  const result = [];
+  for (const segment of segments) {
+    const start = segment.start;
+    let end = segment.end;
+    const isEarly = start < EARLY_SEGMENT_START_SECONDS;
+    let lastCtaEnd = null;
+    for (const cta of ctaTimes) {
+      if (start - 2.0 <= cta[0] && cta[0] <= end) {
+        lastCtaEnd = cta[1];
+      }
+    }
+
+    if (lastCtaEnd !== null && typeof maxAfterCtaSeconds === "number") {
+      let allowed = maxAfterCtaSeconds;
+      if (isEarly && typeof maxAfterCtaEarlySeconds === "number") {
+        allowed = maxAfterCtaEarlySeconds;
+      }
+      end = Math.min(end, lastCtaEnd + allowed);
+    }
+
+    if (cutMode === "all" || (cutMode === "early" && isEarly)) {
+      let earliestCut = start + TRANSITION_MIN_OFFSET_SECONDS;
+      if (lastCtaEnd !== null) {
+        earliestCut = Math.max(earliestCut, lastCtaEnd);
+      }
+      for (const transitionStart of transitionTimes) {
+        if (earliestCut <= transitionStart && transitionStart < end) {
+          end = transitionStart;
+          break;
+        }
+      }
+    }
+
+    if (isEarly && typeof earlyPauseCutSeconds === "number") {
+      const speechSnippets = [];
+      for (const snippet of snippets) {
+        if (snippet.start < start - 1.0 || snippet.start >= end) {
+          continue;
+        }
+        if (isNonSpeechSnippet(snippet)) {
+          continue;
+        }
+        speechSnippets.push(snippet);
+      }
+      for (let idx = 0; idx < speechSnippets.length - 1; idx += 1) {
+        const prevEnd = cappedSnippetEnd(speechSnippets[idx], MAX_SNIPPET_DURATION_SECONDS);
+        const nextStart = Number(speechSnippets[idx + 1].start);
+        if (prevEnd < start + ANCHOR_MIN_SEGMENT_SECONDS) {
+          continue;
+        }
+        if (lastCtaEnd !== null && prevEnd < lastCtaEnd) {
+          continue;
+        }
+        if (nextStart - prevEnd >= earlyPauseCutSeconds) {
+          end = Math.min(end, prevEnd);
+          break;
+        }
+      }
+    }
+
+    if (end - start >= ANCHOR_MIN_SEGMENT_SECONDS) {
+      result.push({ start: start, end: end });
+    }
+  }
+  return result;
+}
+
 function mlDetectSegments(snippets, model, options) {
   const opts = options || {};
   const chapters = opts.chapters || null;
@@ -1098,8 +1302,16 @@ function mlDetectSegments(snippets, model, options) {
   const texts = buildSnippetTexts(snippets, model.context_snippets);
   const anchorHits = findAnchorHits(snippets);
   const useExtra = model.use_extra_features === true && model.extra_weights;
-  const extraRows = useExtra ? computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, false) : null;
-  const causalExtraRows = useExtra ? computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, true) : null;
+  const proxMode = model.prox_after_intro_mode || "v8";
+  const transitionCut = model.transition_cut || "off";
+  const needTransitions = (useExtra && proxMode === "gated") || transitionCut !== "off";
+  const transitionIndices = needTransitions ? findTransitionIndices(snippets) : null;
+  const extraRows = useExtra
+    ? computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, false, proxMode, transitionIndices)
+    : null;
+  const causalExtraRows = useExtra
+    ? computeExtraFeatures(snippets, anchorHits, chapters, videoDuration, true, proxMode, transitionIndices)
+    : null;
 
   const probabilities = new Array(texts.length);
   for (let index = 0; index < texts.length; index += 1) {
@@ -1146,6 +1358,21 @@ function mlDetectSegments(snippets, model, options) {
     if (model.decoder !== "plain" && model.use_anchor_boundaries === true) {
       segments = adjustSegmentsWithAnchors(snippets, segments, anchorHits);
     }
+  }
+
+  const hasCtaCap = typeof model.cta_cap_seconds === "number";
+  const hasEarlyPauseCut = typeof model.early_pause_cut_seconds === "number";
+  if (hasCtaCap || transitionCut !== "off" || hasEarlyPauseCut) {
+    segments = capSegmentsAfterCta(
+      snippets,
+      segments,
+      anchorHits,
+      hasCtaCap ? model.cta_cap_seconds : null,
+      typeof model.cta_cap_early_seconds === "number" ? model.cta_cap_early_seconds : null,
+      transitionIndices,
+      transitionCut,
+      hasEarlyPauseCut ? model.early_pause_cut_seconds : null
+    );
   }
 
   if (model.use_chapters === true && Array.isArray(chapters) && chapters.length > 0) {
@@ -1217,10 +1444,13 @@ if (typeof module !== "undefined" && module.exports) {
     normalizeCaptionText,
     normalizeText,
     findAnchorHits,
+    findTransitionIndices,
     adjustSegmentsWithAnchors,
+    capSegmentsAfterCta,
     INTRO_PATTERNS,
     CTA_PATTERNS,
     WEAK_PATTERNS,
+    TRANSITION_PATTERNS,
     keywordDetectSegments,
     buildSnippetTexts,
     buildCausalRightText,
