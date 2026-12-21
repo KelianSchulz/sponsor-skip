@@ -14,12 +14,14 @@ data then look the same to the rules.
 import re
 
 import caption_text
+import chapter_detector
 import segment_merging
 
 # Bump this whenever keywords or parameters change, so cached results from the
 # old version are not returned anymore (the cache key includes the method name).
-DETECTOR_VERSION = 7
+DETECTOR_VERSION = 8
 METHOD_NAME = "keyword-v" + str(DETECTOR_VERSION)
+USES_VIDEO_CONTEXT = True
 
 # Explicit disclaimers ("not sponsored", "nicht gesponsert") must never trigger a hit.
 NEGATION_PHRASES = [
@@ -215,14 +217,15 @@ def cluster_has_opening_role(cluster):
     return False
 
 
-def detect_segments(snippets):
+def detect_segments(snippets, chapters=None, video_duration=None):
     """Return a list of {"start": seconds, "end": seconds} sponsor segments."""
+    chapter_segments = chapter_detector.sponsor_segments_from_chapters(chapters, snippets=snippets)
     labeled_hits = []
     for index, role in find_anchor_hits(snippets):
         labeled_hits.append((snippets[index], role))
 
     if len(labeled_hits) == 0:
-        return []
+        return chapter_segments
 
     clusters = []
     current_cluster = []
@@ -287,4 +290,4 @@ def detect_segments(snippets):
         if end - start < MIN_SEGMENT_SECONDS:
             continue
         segments.append({"start": start, "end": end})
-    return segments
+    return chapter_detector.merge_chapter_and_detected_segments(chapter_segments, segments)

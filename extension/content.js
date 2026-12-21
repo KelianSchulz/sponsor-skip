@@ -281,7 +281,15 @@ async function fetchBrowserTranscript(videoId) {
     console.warn("[Sponsor Skip] Browser transcript for " + videoId + " was empty (" + answer.source + ")");
     return null;
   }
-  return { language: language, snippets: snippets, source: answer.source };
+  const chapters = Array.isArray(tracksAnswer.chapters) ? tracksAnswer.chapters : [];
+  const videoDuration = typeof tracksAnswer.videoDuration === "number" ? tracksAnswer.videoDuration : null;
+  return {
+    language: language,
+    snippets: snippets,
+    source: answer.source,
+    chapters: chapters,
+    videoDuration: videoDuration,
+  };
 }
 
 async function loadSegments(videoId) {
@@ -309,6 +317,8 @@ async function loadSegments(videoId) {
       videoId: videoId,
       language: browserTranscript.language,
       snippets: browserTranscript.snippets,
+      chapters: browserTranscript.chapters || [],
+      videoDuration: browserTranscript.videoDuration || null,
     });
     if (videoId !== currentVideoId) {
       return;

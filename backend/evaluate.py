@@ -117,19 +117,15 @@ def language_of_folder(folder_name):
     return folder_name.split("_")[0]
 
 
-def run_detector(detector, snippets, language):
-    """Call detector.detect_segments, with the language only if the detector wants it.
-
-    Agreed interface: a detector that needs the language (e.g. for a
-    per-language threshold) sets USES_LANGUAGE = True and then takes
-    detect_segments(snippets, language). All others take only the snippets.
-    """
-    # getattr(module, "NAME", default) reads module.NAME, but returns the
-    # default instead of raising an error when the module has no such name.
-    # So older detectors without the constant simply count as "no language".
+def run_detector(detector, snippets, language, chapters=None, video_duration=None):
+    """Call detector.detect_segments, passing language and video context only if supported."""
+    kwargs = {}
+    if getattr(detector, "USES_VIDEO_CONTEXT", False):
+        kwargs["chapters"] = chapters
+        kwargs["video_duration"] = video_duration
     if getattr(detector, "USES_LANGUAGE", False):
-        return detector.detect_segments(snippets, language)
-    return detector.detect_segments(snippets)
+        return detector.detect_segments(snippets, language, **kwargs)
+    return detector.detect_segments(snippets, **kwargs)
 
 
 def merge_overlapping_segments(segments):
@@ -627,7 +623,13 @@ def evaluate_all_methods(videos, language, language_label, per_video):
         for video in videos:
             # Live videos mix languages: each file carries the language the browser saw.
             video_language = video.get("language") or language
-            detected_segments = run_detector(detector, video["snippets"], video_language)
+            detected_segments = run_detector(
+                detector,
+                video["snippets"],
+                video_language,
+                chapters=video.get("chapters"),
+                video_duration=video.get("video_duration"),
+            )
             result = evaluate_video(detected_segments, video["sponsor_segments"])
             video_results.append(result)
             if per_video:

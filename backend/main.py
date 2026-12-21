@@ -121,16 +121,34 @@ def fetch_transcript_or_http_error(video_id):
 
 
 def detect_and_cache(video_id, detector, fetched):
-    # Only embed needs the language (its threshold depends on it). keyword
-    # covers both languages in one list, ml is English only.
-    # getattr(module, name, default) reads a module constant, or the default if it doesn't exist.
+    chapters = fetched.get("chapters")
+    video_duration = fetched.get("video_duration")
+    kwargs = {}
+    if getattr(detector, "USES_VIDEO_CONTEXT", False) and (chapters or video_duration is not None):
+        kwargs["chapters"] = chapters
+        kwargs["video_duration"] = video_duration
     if getattr(detector, "USES_LANGUAGE", False):
-        segments = detector.detect_segments(fetched["snippets"], fetched["language"])
+        segments = detector.detect_segments(fetched["snippets"], fetched["language"], **kwargs)
     else:
-        segments = detector.detect_segments(fetched["snippets"])
+        segments = detector.detect_segments(fetched["snippets"], **kwargs)
     # An empty list is cached too: "no sponsor found" is a real result.
     cache.save_segments(video_id, detector.METHOD_NAME, segments)
     return build_response(video_id, detector.METHOD_NAME, segments)
+
+
+class ChapterInput(BaseModel):
+    """Optional YouTube chapter passed by the browser extension."""
+
+    title: str = Field(max_length=200)
+    start: float = Field(ge=0.0)
+    end: float = Field(ge=0.0)
+
+    @field_validator("start", "end")
+    @classmethod
+    def chapter_time_finite(cls, value):
+        if not math.isfinite(value):
+            raise ValueError("must be a finite number")
+        return value
 
 
 class SnippetInput(BaseModel):
@@ -154,6 +172,8 @@ class TranscriptSegmentsRequest(BaseModel):
     video_id: str = Field(min_length=1, max_length=MAX_VIDEO_ID_LENGTH)
     language: str = Field(min_length=1, max_length=MAX_LANGUAGE_LENGTH)
     snippets: list[SnippetInput] = Field(min_length=1, max_length=MAX_SNIPPET_COUNT)
+    chapters: list[ChapterInput] = Field(default_factory=list, max_length=200)
+    video_duration: float | None = Field(default=None, ge=0.0)
 
     @field_validator("video_id")
     @classmethod
@@ -215,8 +235,16 @@ def post_segments(
     snippets = []
     for item in payload.snippets:
         snippets.append({"text": item.text, "start": item.start, "duration": item.duration})
+    chapters = []
+    for ch in payload.chapters:
+        chapters.append({"title": ch.title, "start": ch.start, "end": ch.end})
 
-    fetched = {"language": language, "snippets": snippets}
+    fetched = {
+        "language": language,
+        "snippets": snippets,
+        "chapters": chapters,
+        "video_duration": payload.video_duration,
+    }
     return detect_and_cache(video_id, detector, fetched)
 
 

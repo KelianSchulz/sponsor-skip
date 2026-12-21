@@ -628,13 +628,22 @@ def test_summarize_reports_boundary_errors_and_outside_shares():
     assert "| en | ml | 2 |" in table
 
 
-def test_store_detector_uses_ml_for_english_and_keyword_otherwise(monkeypatch):
+def test_store_detector_uses_ml_for_english_and_de_ml_for_german_and_keyword_otherwise(monkeypatch):
     import store_detector
 
-    monkeypatch.setattr(store_detector.ml_detector, "detect_segments", lambda snippets: [{"start": 1.0, "end": 2.0}])
-    monkeypatch.setattr(store_detector.keyword_detector, "detect_segments", lambda snippets: [{"start": 5.0, "end": 9.0}])
+    monkeypatch.setattr(
+        store_detector.ml_detector, "detect_segments", lambda snippets, chapters=None, video_duration=None: [{"start": 1.0, "end": 2.0}]
+    )
+    monkeypatch.setattr(store_detector.ml_detector, "de_model_is_available", lambda: True)
+    monkeypatch.setattr(
+        store_detector.ml_detector, "detect_de_segments", lambda snippets, chapters=None, video_duration=None: [{"start": 3.0, "end": 4.0}]
+    )
+    monkeypatch.setattr(
+        store_detector.keyword_detector, "detect_segments", lambda snippets, chapters=None, video_duration=None: [{"start": 5.0, "end": 9.0}]
+    )
     assert store_detector.detect_segments([], "en") == [{"start": 1.0, "end": 2.0}]
-    assert store_detector.detect_segments([], "de") == [{"start": 5.0, "end": 9.0}]
+    assert store_detector.detect_segments([], "de") == [{"start": 3.0, "end": 4.0}]
+    assert store_detector.detect_segments([], "fr") == [{"start": 5.0, "end": 9.0}]
 
 
 def test_live_split_is_deterministic_and_keeps_inspected_videos_in_calibration(tmp_path):
