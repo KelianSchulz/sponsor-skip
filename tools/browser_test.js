@@ -31,6 +31,7 @@ function parseArgs(argv) {
     videos: DEFAULT_VIDEOS,
     timeoutMs: 35000,
     adWaitMs: 40000,
+    pauseMs: 22000,
   };
 
   for (let i = 2; i < argv.length; i += 1) {
@@ -43,6 +44,8 @@ function parseArgs(argv) {
       options.adWaitMs = Number(argv[++i]) * 1000;
     } else if (arg === "--timeout" && i + 1 < argv.length) {
       options.timeoutMs = Number(argv[++i]) * 1000;
+    } else if (arg === "--pause" && i + 1 < argv.length) {
+      options.pauseMs = Number(argv[++i]) * 1000;
     } else if (arg === "--videos" && i + 1 < argv.length) {
       options.videos = argv[++i]
         .split(",")
@@ -380,7 +383,8 @@ async function main() {
 
     const results = [];
 
-    for (const video of options.videos) {
+    for (let index = 0; index < options.videos.length; index += 1) {
+      const video = options.videos[index];
       console.log(`Testing ${video.id}...`);
       const res = await testVideo(context, page, video, options);
       results.push(res);
@@ -389,6 +393,9 @@ async function main() {
         console.error(`STOPPED immediately due to block on ${video.id}: ${res.blocked}`);
         process.exitCode = 2;
         break;
+      }
+      if (index < options.videos.length - 1 && options.pauseMs > 0) {
+        await page.waitForTimeout(options.pauseMs);
       }
     }
 
