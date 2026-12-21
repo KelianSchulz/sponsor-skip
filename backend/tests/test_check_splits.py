@@ -6,9 +6,13 @@ import check_splits
 import train_model
 
 
-def write_video(folder, video_id):
+def write_video(folder, video_id, channel_id=None, channel=None):
     folder.mkdir(parents=True, exist_ok=True)
     video = {"video_id": video_id, "language": "en", "sponsor_segments": [], "snippets": []}
+    if channel_id is not None:
+        video["channel_id"] = channel_id
+    if channel is not None:
+        video["channel"] = channel
     (folder / (video_id + ".json")).write_text(json.dumps(video))
 
 
@@ -97,3 +101,34 @@ def test_browser_train_folders_are_training_and_disjoint_from_live_test(tmp_path
     with pytest.raises(check_splits.SplitOverlapError) as error:
         check_splits.check_splits(tmp_path)
     assert "live_test_1" in str(error.value)
+
+
+def test_live_test_en2_is_test_and_checks_video_and_channel_disjointness(tmp_path):
+    build_clean_data(tmp_path)
+    write_video(tmp_path / "browser_train" / "en", "browser_en_1", channel_id="UC_TRAIN_1", channel="Train Channel")
+    write_video(tmp_path / "eval" / "live_test", "live_test_1", channel_id="UC_OLD_TEST", channel="Old Test Channel")
+    write_video(tmp_path / "eval" / "live_test_en2", "en2_vid_1", channel_id="UC_FRESH_EN2", channel="Fresh Channel")
+
+    folders = check_splits.check_splits(tmp_path)
+    assert folders["eval/live_test_en2"][0] == "test"
+    assert folders["eval/live_test_en2"][1] == {"en2_vid_1"}
+
+    # Video ID overlap with live_test_en2 must fail.
+    write_video(tmp_path / "eval" / "live_test_en2", "live_test_1", channel_id="UC_OTHER", channel="Other")
+    with pytest.raises(check_splits.SplitOverlapError) as error:
+        check_splits.check_splits(tmp_path)
+    assert "live_test_1" in str(error.value)
+    (tmp_path / "eval" / "live_test_en2" / "live_test_1.json").unlink()
+
+    # Channel ID overlap between live_test_en2 and browser_train/en must fail.
+    write_video(tmp_path / "eval" / "live_test_en2", "en2_vid_2", channel_id="UC_TRAIN_1", channel="Different Name")
+    with pytest.raises(check_splits.SplitOverlapError) as error:
+        check_splits.check_splits(tmp_path)
+    assert "UC_TRAIN_1" in str(error.value)
+    (tmp_path / "eval" / "live_test_en2" / "en2_vid_2.json").unlink()
+
+    # Channel name overlap (case-insensitive) between live_test_en2 and eval/live_test must fail.
+    write_video(tmp_path / "eval" / "live_test_en2", "en2_vid_3", channel_id="UC_DIFFERENT", channel="old test channel")
+    with pytest.raises(check_splits.SplitOverlapError) as error:
+        check_splits.check_splits(tmp_path)
+    assert "old test channel" in str(error.value)

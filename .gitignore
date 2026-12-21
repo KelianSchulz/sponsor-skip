@@ -248,3 +248,7 @@ backend/data/live_reference/
 # Browser-collected training data: transcripts are third-party content. Only video_ids.txt is committed.
 backend/data/browser_train/*/*.json
 backend/data/browser_train_candidates.json
+
+# New English test set candidates (tools/collect_live_set.js input)
+backend/data/live_test_en2_candidates.json
+backend/data/browser_train_en_candidates.json
