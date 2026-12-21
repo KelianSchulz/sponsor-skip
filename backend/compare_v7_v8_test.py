@@ -210,7 +210,7 @@ def main():
         "de_ext_v7": s_de_ext_v7,
         "de_ext_v8": s_de_ext_v8,
     }
-    Path("/Users/kelianschulz/.gemini/antigravity-cli/brain/938a6887-852c-4b9e-bba4-484dd45c7950/scratch/final_live_test_eval.json").write_text(
+    (Path(tempfile.gettempdir()) / "final_live_test_eval.json").write_text(
         json.dumps(out, indent=2), encoding="utf-8"
     )
 

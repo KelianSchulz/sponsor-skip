@@ -252,3 +252,6 @@ backend/data/browser_train_candidates.json
 # New English test set candidates (tools/collect_live_set.js input)
 backend/data/live_test_en2_candidates.json
 backend/data/browser_train_en_candidates.json
+
+# Chrome Web Store local screenshots and promo tiles
+store/screenshots/
