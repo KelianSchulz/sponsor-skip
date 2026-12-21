@@ -9,6 +9,9 @@ const {
   restoreCaptionStorage,
   findTranscriptParams,
   pickAndroidCaptionTrack,
+  parseChaptersFromDescription,
+  extractChaptersFromWatchData,
+  extractVideoMetadata,
 } = require("../page_bridge.js");
 
 // Minimal stand-in for window.localStorage (same methods page_bridge.js uses).
@@ -135,4 +138,88 @@ test("pickAndroidCaptionTrack matches requested language and kind, falling back 
   const fallback = pickAndroidCaptionTrack(tracks, { languageCode: "fr", kind: "" });
   assert.equal(fallback.languageCode, "en");
   assert.equal(pickAndroidCaptionTrack([], { languageCode: "en", kind: "" }), null);
+});
+
+test("parseChaptersFromDescription parses valid YouTube chapter timestamps and rejects invalid lists", function () {
+  const description = [
+    "Check out our links below!",
+    "0:00 Intro",
+    "1:30 Sponsor - NordVPN",
+    "2:45 Main Review",
+    "1:05:10 Outro",
+  ].join("\n");
+  assert.deepEqual(parseChaptersFromDescription(description, 4200), [
+    { title: "Intro", start: 0, end: 90 },
+    { title: "Sponsor - NordVPN", start: 90, end: 165 },
+    { title: "Main Review", start: 165, end: 3910 },
+    { title: "Outro", start: 3910, end: 4200 },
+  ]);
+
+  // Fewer than 3 timestamps or not starting at 0:00 -> not chapters.
+  assert.deepEqual(parseChaptersFromDescription("0:00 Intro\n1:00 End", 120), []);
+  assert.deepEqual(parseChaptersFromDescription("0:10 Intro\n1:00 Mid\n2:00 End", 300), []);
+});
+
+test("extractChaptersFromWatchData extracts chapters only when videoId matches and prefers description chapters", function () {
+  const watchData = {
+    currentVideoEndpoint: { watchEndpoint: { videoId: "vid12345678" } },
+    playerOverlays: {
+      playerOverlayRenderer: {
+        decoratedPlayerBarRenderer: {
+          decoratedPlayerBarRenderer: {
+            playerBar: {
+              multiMarkersPlayerBarRenderer: {
+                markersMap: [
+                  {
+                    key: "AUTO_CHAPTERS",
+                    value: {
+                      chapters: [
+                        { chapterRenderer: { title: { simpleText: "Auto 1" }, timeRangeStartMillis: 0 } },
+                        { chapterRenderer: { title: { simpleText: "Auto 2" }, timeRangeStartMillis: 100000 } },
+                      ],
+                    },
+                  },
+                  {
+                    key: "DESCRIPTION_CHAPTERS",
+                    value: {
+                      chapters: [
+                        { chapterRenderer: { title: { simpleText: "Intro" }, timeRangeStartMillis: 0 } },
+                        { chapterRenderer: { title: { runs: [{ text: "Werbung" }] }, timeRangeStartMillis: 60000 } },
+                        { chapterRenderer: { title: { simpleText: "Hauptteil" }, timeRangeStartMillis: 120000 } },
+                      ],
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    },
+  };
+
+  assert.deepEqual(extractChaptersFromWatchData(watchData, "vid12345678", 300), [
+    { title: "Intro", start: 0, end: 60 },
+    { title: "Werbung", start: 60, end: 120 },
+    { title: "Hauptteil", start: 120, end: 300 },
+  ]);
+  // Stale SPA response for another video must be rejected.
+  assert.deepEqual(extractChaptersFromWatchData(watchData, "otherVideo1", 300), []);
+
+  // extractVideoMetadata falls back to description timestamps when watchData does not match.
+  const playerResponse = {
+    videoDetails: {
+      videoId: "otherVideo1",
+      lengthSeconds: "200",
+      shortDescription: "0:00 Start\n0:40 Sponsor\n1:30 Topic",
+    },
+  };
+  assert.deepEqual(extractVideoMetadata(playerResponse, [watchData], "otherVideo1"), {
+    videoDuration: 200,
+    chapters: [
+      { title: "Start", start: 0, end: 40 },
+      { title: "Sponsor", start: 40, end: 90 },
+      { title: "Topic", start: 90, end: 200 },
+    ],
+  });
 });

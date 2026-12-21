@@ -160,7 +160,11 @@ test("Python-to-JS parity for v7 normalization, anchors and anchor boundaries", 
       makeSnippet("Beschreibung und beeilt euch", 181.1, 4.1),
     ],
   ];
-  for (const folder of ["eval/live", "live_reference"]) {
+  // Only calibration and reference videos (never live_test) are used in dev parity tests.
+  const liveFolder = fs.existsSync(path.join(rootDir, "backend", "data", "eval", "live_calib"))
+    ? "eval/live_calib"
+    : "eval/live";
+  for (const folder of [liveFolder, "live_reference"]) {
     const dir = path.join(rootDir, "backend", "data", folder);
     if (!fs.existsSync(dir)) {
       continue;
