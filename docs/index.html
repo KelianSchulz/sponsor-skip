@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="A Chrome extension that automatically detects paid sponsor segments in YouTube videos from their captions and shows a Skip sponsor button in the player." />
+  <title>Sponsor Skip — Local Sponsor Detection for YouTube</title>
+  <link rel="icon" type="image/png" href="assets/icon128.png" />
+  <style>
+    *,
+    *::before,
+    *::after {
+      box-sizing: border-box;
+    }
+
+    html {
+      -webkit-text-size-adjust: 100%;
+    }
+
+    body {
+      margin: 0;
+      background-color: #f8fafc;
+      color: #0f172a;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 16px;
+      line-height: 1.6;
+    }
+
+    .page {
+      max-width: 780px;
+      margin: 0 auto;
+      padding: 32px 20px 48px;
+    }
+
+    .hero {
+      display: flex;
+      flex-direction: column;
+      gap: 18px;
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-icon {
+      width: 48px;
+      height: 48px;
+      border-radius: 11px;
+      display: block;
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: clamp(1.75rem, 4.5vw, 2.25rem);
+      font-weight: 700;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: #0f172a;
+    }
+
+    .tagline {
+      margin: 0;
+      max-width: 62ch;
+      font-size: 1.0625rem;
+      line-height: 1.55;
+      color: #334155;
+    }
+
+    .cta-row {
+      display: flex;
+      flex-direction: column;
+      align-items: stretch;
+      gap: 10px;
+      margin-top: 4px;
+    }
+
+    .cta-button {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      min-height: 48px;
+      padding: 12px 24px;
+      border-radius: 10px;
+      background-color: #0f172a;
+      color: #ffffff;
+      font-size: 1rem;
+      font-weight: 600;
+      text-decoration: none;
+      transition: background-color 0.15s ease, transform 0.1s ease;
+    }
+
+    .cta-button:hover {
+      background-color: #1e293b;
+    }
+
+    .cta-button:active {
+      transform: translateY(1px);
+    }
+
+    .cta-button:focus-visible {
+      outline: 3px solid #10b981;
+      outline-offset: 2px;
+    }
+
+    .cta-note {
+      font-size: 0.875rem;
+      color: #64748b;
+    }
+
+    .screenshot-card {
+      margin: 28px 0 0;
+      border-radius: 12px;
+      border: 1px solid #cbd5e1;
+      overflow: hidden;
+      background-color: #0f172a;
+      box-shadow: 0 10px 28px rgba(15, 23, 42, 0.08);
+    }
+
+    .screenshot-card img {
+      display: block;
+      width: 100%;
+      height: auto;
+    }
+
+    .features {
+      margin-top: 28px;
+      display: grid;
+      grid-template-columns: 1fr;
+      gap: 14px;
+    }
+
+    .feature {
+      background-color: #ffffff;
+      border: 1px solid #e2e8f0;
+      border-radius: 10px;
+      padding: 18px;
+    }
+
+    .feature h2 {
+      margin: 0 0 6px;
+      font-size: 1rem;
+      font-weight: 650;
+      line-height: 1.35;
+      color: #0f172a;
+    }
+
+    .feature p {
+      margin: 0;
+      font-size: 0.9375rem;
+      line-height: 1.55;
+      color: #475569;
+    }
+
+    .footer {
+      margin-top: 40px;
+      padding-top: 20px;
+      border-top: 1px solid #e2e8f0;
+      font-size: 0.875rem;
+      color: #64748b;
+    }
+
+    .footer-links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 12px 20px;
+      margin-bottom: 12px;
+    }
+
+    .footer a {
+      color: #0f766e;
+      text-decoration: none;
+    }
+
+    .footer a:hover {
+      text-decoration: underline;
+    }
+
+    .footer a:focus-visible {
+      outline: 2px solid #10b981;
+      outline-offset: 2px;
+      border-radius: 3px;
+    }
+
+    .attribution {
+      margin: 0;
+      line-height: 1.6;
+    }
+
+    @media (min-width: 480px) {
+      .cta-row {
+        flex-direction: row;
+        align-items: center;
+        gap: 14px;
+      }
+
+      .brand-icon {
+        width: 52px;
+        height: 52px;
+      }
+    }
+
+    @media (min-width: 680px) {
+      .page {
+        padding: 56px 24px 64px;
+      }
+
+      .tagline {
+        font-size: 1.125rem;
+      }
+
+      .screenshot-card {
+        margin-top: 34px;
+      }
+
+      .features {
+        margin-top: 32px;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 16px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <main>
+      <header class="hero">
+        <div class="brand">
+          <img src="assets/icon128.png" alt="Sponsor Skip icon" width="52" height="52" class="brand-icon" />
+          <h1>Sponsor Skip</h1>
+        </div>
+
+        <p class="tagline">
+          A Chrome extension that automatically detects paid sponsor segments in YouTube videos from their captions and shows a &ldquo;Skip sponsor&rdquo; button in the player.
+        </p>
+
+        <div class="cta-row">
+          <!-- Replace href and label with Chrome Web Store link once published -->
+          <a class="cta-button" href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0">Download from GitHub</a>
+          <span class="cta-note">Release v1.0.0 for Google Chrome</span>
+        </div>
+      </header>
+
+      <figure class="screenshot-card">
+        <img
+          src="assets/player-skip-button.png"
+          alt="Video player showing the Skip sponsor button with remaining seconds in the bottom-right corner"
+          width="1280"
+          height="800"
+        />
+      </figure>
+
+      <section class="features" aria-label="Key features">
+        <article class="feature">
+          <h2>100% local</h2>
+          <p>Caption analysis and sponsor detection run completely inside your browser, with no external servers, accounts, or tracking.</p>
+        </article>
+
+        <article class="feature">
+          <h2>English &amp; German</h2>
+          <p>Bundled on-device machine-learning models detect English and German sponsor reads directly from captions, even on brand-new uploads.</p>
+        </article>
+
+        <article class="feature">
+          <h2>You decide with one click</h2>
+          <p>Sponsor Skip never skips automatically; click the <em>Skip sponsor</em> button when it appears to jump to the end of the segment.</p>
+        </article>
+      </section>
+    </main>
+
+    <footer class="footer">
+      <nav class="footer-links" aria-label="Project links">
+        <a href="https://github.com/KelianSchulz/sponsor-skip">GitHub</a>
+        <a href="privacy-policy.html">Privacy Policy</a>
+      </nav>
+      <p class="attribution">
+        Open-source &amp; non-commercial (code: MIT). Bundled detection models are derived from
+        <a href="https://sponsor.ajay.app">SponsorBlock</a> labels
+        (<a href="https://creativecommons.org/licenses/by-nc-sa/4.0/">CC BY-NC-SA 4.0</a>) and
+        <a href="https://huggingface.co/datasets/ScriptSmith/sponsorblock-youtube-metadata-2024">ScriptSmith</a> caption metadata
+        (<a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a>).
+      </p>
+    </footer>
+  </div>
+</body>
+</html>
