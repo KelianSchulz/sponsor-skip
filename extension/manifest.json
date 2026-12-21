@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Sponsor Skip",
   "version": "1.0.0",
-  "description": "Shows a 'Skip sponsor' button during sponsor segments on YouTube.",
+  "description": "Detects sponsor segments automatically from YouTube captions and shows a 'Skip sponsor' button. Runs 100% locally in your browser.",
   "icons": {
     "16": "icons/icon16.png",
     "48": "icons/icon48.png",
