@@ -11,31 +11,44 @@ const USE_LOCAL_BACKEND = true;
 const CACHE_PREFIX = "segcache:";
 const MAX_CACHED_VIDEOS = 200;
 
-let mlModelPromise = null;
+const MODEL_PATH_BY_LANGUAGE = {
+  en: "models/ml-v8.json",
+  de: "models/ml-de-v8.json",
+};
+
+const mlModelPromises = {};
 const tabStatusById = new Map();
 
-async function getMlModel() {
-  if (mlModelPromise === null) {
-    mlModelPromise = fetch(chrome.runtime.getURL("models/ml-v7.json"))
+async function getMlModel(language) {
+  const langKey = language === "de" ? "de" : "en";
+  const modelPath = MODEL_PATH_BY_LANGUAGE[langKey];
+  if (!modelPath) {
+    return null;
+  }
+  if (!mlModelPromises[langKey]) {
+    mlModelPromises[langKey] = fetch(chrome.runtime.getURL(modelPath))
       .then(function (response) {
         if (!response.ok) {
-          throw new Error("Failed to load ml-v7.json: " + response.status);
+          throw new Error("Failed to load " + modelPath + ": " + response.status);
         }
         return response.json();
       })
       .catch(function (error) {
-        console.warn("[Sponsor Skip] Could not load ml-v7.json, using keyword fallback", error);
-        mlModelPromise = null;
+        console.warn("[Sponsor Skip] Could not load " + modelPath + ", using keyword fallback", error);
+        mlModelPromises[langKey] = null;
         return null;
       });
   }
-  return mlModelPromise;
+  return mlModelPromises[langKey];
 }
 
 function expectedLocalMethod(language) {
   const chosen = selectMethodForLanguage(language);
   if (chosen === "ml") {
     return ML_DEFAULT_METHOD_NAME;
+  }
+  if (chosen === "ml_de") {
+    return ML_DE_DEFAULT_METHOD_NAME;
   }
   if (chosen === "unsupported_de") {
     return "unsupported_de";
@@ -92,8 +105,9 @@ async function setCachedResult(videoId, method, language, segments) {
   }
 }
 
-async function detectLocally(videoId, language, snippets) {
-  if (selectMethodForLanguage(language) === "unsupported_de") {
+async function detectLocally(videoId, language, snippets, options) {
+  const chosen = selectMethodForLanguage(language);
+  if (chosen === "unsupported_de") {
     return { method: null, segments: [], cached: false, unsupportedLanguage: "de" };
   }
 
@@ -102,11 +116,13 @@ async function detectLocally(videoId, language, snippets) {
     return { method: cached.method, segments: cached.segments, cached: true };
   }
 
-  let mlModel = null;
-  if (selectMethodForLanguage(language) === "ml") {
-    mlModel = await getMlModel();
+  const models = {};
+  if (chosen === "ml") {
+    models.en = await getMlModel("en");
+  } else if (chosen === "ml_de") {
+    models.de = await getMlModel("de");
   }
-  const result = detectSegmentsLocal(snippets, language, mlModel);
+  const result = detectSegmentsLocal(snippets, language, models, options);
   if (result.unsupportedLanguage) {
     return { method: null, segments: [], cached: false, unsupportedLanguage: result.unsupportedLanguage };
   }
@@ -124,7 +140,8 @@ async function fetchSegmentsFromBackend(videoId) {
   return { method: data.method, segments: data.segments };
 }
 
-async function postTranscriptToBackend(videoId, language, snippets) {
+async function postTranscriptToBackend(videoId, language, snippets, options) {
+  const opts = options || {};
   const url = BACKEND_URL + "/segments?method=" + DETECTION_METHOD;
   const response = await fetch(url, {
     method: "POST",
@@ -133,6 +150,8 @@ async function postTranscriptToBackend(videoId, language, snippets) {
       video_id: videoId,
       language: language,
       snippets: snippets,
+      chapters: Array.isArray(opts.chapters) ? opts.chapters : [],
+      video_duration: typeof opts.videoDuration === "number" ? opts.videoDuration : null,
     }),
   });
   if (!response.ok) {
@@ -206,11 +225,15 @@ chrome.runtime.onMessage.addListener(function (message, sender, sendResponse) {
   }
 
   if (message.type === "detectSegmentsFromTranscript") {
+    const contextOptions = {
+      chapters: Array.isArray(message.chapters) ? message.chapters : [],
+      videoDuration: typeof message.videoDuration === "number" ? message.videoDuration : null,
+    };
     const handle = USE_LOCAL_BACKEND
-      ? postTranscriptToBackend(message.videoId, message.language, message.snippets).catch(function () {
-          return detectLocally(message.videoId, message.language, message.snippets);
+      ? postTranscriptToBackend(message.videoId, message.language, message.snippets, contextOptions).catch(function () {
+          return detectLocally(message.videoId, message.language, message.snippets, contextOptions);
         })
-      : detectLocally(message.videoId, message.language, message.snippets);
+      : detectLocally(message.videoId, message.language, message.snippets, contextOptions);
 
     handle
       .then(function (res) {
