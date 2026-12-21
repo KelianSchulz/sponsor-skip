@@ -2,6 +2,8 @@
 
 A Chrome extension (**v1.0.0**) that automatically detects paid sponsor segments in YouTube videos from their captions and shows a **"Skip sponsor"** button in the player—running **100% locally in your browser**.
 
+**Website:** [kelianschulz.github.io/sponsor-skip](https://kelianschulz.github.io/sponsor-skip/) · **Download:** [Release v1.0.0](https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0) · **Privacy Policy:** [Privacy Policy](https://kelianschulz.github.io/sponsor-skip/privacy-policy.html) · **Developer Docs:** [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md)
+
 ## What it does
 
 Sponsor Skip reads a YouTube video's captions in your browser to find paid sponsor reads automatically. Unlike crowdsourced tools such as [SponsorBlock](https://sponsor.ajay.app), it does not wait for someone to watch the video and submit timestamps first—so it works on brand-new uploads and smaller channels as long as the video has captions.
