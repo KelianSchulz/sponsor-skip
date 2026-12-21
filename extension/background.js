@@ -12,7 +12,7 @@ const CACHE_PREFIX = "segcache:";
 const MAX_CACHED_VIDEOS = 200;
 
 const MODEL_PATH_BY_LANGUAGE = {
-  en: "models/ml-v8.json",
+  en: "models/ml-v9.json",
   de: "models/ml-de-v8.json",
 };
 

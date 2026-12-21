@@ -16,6 +16,7 @@ p90 overshoot limit of 5 s is not put at risk by long open-ended extensions.
 Same rules as adjustSegmentsWithAnchors() in extension/detector.js.
 """
 
+import keyword_detector
 import segment_merging
 
 # A classifier segment that starts more than this many seconds before the first
@@ -108,4 +109,96 @@ def adjust_segments_with_anchors(snippets, segments, anchor_hits):
     for segment in merge_segments(adjusted):
         if segment["end"] - segment["start"] >= MIN_SEGMENT_SECONDS:
             result.append(segment)
+    return result
+
+
+# A segment starting before this second counts as a sponsor at the very start of the video.
+EARLY_SEGMENT_START_SECONDS = 30
+# A hand-back phrase in the first seconds of a segment is part of the lead-in, not its end.
+TRANSITION_MIN_OFFSET_SECONDS = 5
+# Non-speech caption markers treated as silence when checking pauses after early ads.
+NON_SPEECH_MARKERS = {"music", "musik", "applause", "laughter"}
+
+
+def _is_non_speech_snippet(snippet):
+    normalized = keyword_detector.normalize_text(snippet["text"])
+    return normalized == "" or normalized in NON_SPEECH_MARKERS
+
+
+def cap_segments_after_cta(
+    snippets,
+    segments,
+    anchor_hits,
+    max_after_cta_seconds,
+    max_after_cta_early_seconds=None,
+    transition_indices=None,
+    transition_cut="off",
+    early_pause_cut_seconds=None,
+):
+    """Structural guard against jumping too far (ml-v9).
+
+    1. A segment that contains a call to action ends at most max_after_cta_seconds after
+       the end of its LAST call to action (max_after_cta_early_seconds for segments that
+       start in the first 30 s, where the read is often followed directly by the video).
+    2. transition_cut "early" / "all": a hand-back phrase ("back to the video", a greeting)
+       inside the segment, more than 5 s after its start and after its last call to
+       action, ends the segment there ("early": only for segments in the first 30 s).
+    3. early_pause_cut_seconds: for segments starting in the first 30 s, a speech pause
+       (including [Music] bumpers) >= early_pause_cut_seconds at least 10 s after start
+       and after any CTA inside the segment cuts the segment before the pause.
+    Only ever moves ends earlier; segments shorter than MIN_SEGMENT_SECONDS are dropped.
+    Same rules as capSegmentsAfterCta() in extension/detector.js.
+    """
+    cta_times = anchor_times(snippets, anchor_hits, "cta")
+    transition_times = []
+    for index in transition_indices or []:
+        transition_times.append(float(snippets[index]["start"]))
+    transition_times.sort()
+
+    result = []
+    for segment in segments:
+        start = segment["start"]
+        end = segment["end"]
+        is_early = start < EARLY_SEGMENT_START_SECONDS
+        last_cta_end = None
+        for cta_start, cta_end in cta_times:
+            if start - 2.0 <= cta_start <= end:
+                last_cta_end = cta_end
+
+        if last_cta_end is not None and max_after_cta_seconds is not None:
+            allowed = max_after_cta_seconds
+            if is_early and max_after_cta_early_seconds is not None:
+                allowed = max_after_cta_early_seconds
+            end = min(end, last_cta_end + allowed)
+
+        if transition_cut == "all" or (transition_cut == "early" and is_early):
+            earliest_cut = start + TRANSITION_MIN_OFFSET_SECONDS
+            if last_cta_end is not None:
+                earliest_cut = max(earliest_cut, last_cta_end)
+            for transition_start in transition_times:
+                if earliest_cut <= transition_start < end:
+                    end = transition_start
+                    break
+
+        if is_early and early_pause_cut_seconds is not None:
+            speech_snippets = []
+            for snippet in snippets:
+                if snippet["start"] < start - 1.0 or snippet["start"] >= end:
+                    continue
+                if _is_non_speech_snippet(snippet):
+                    continue
+                speech_snippets.append(snippet)
+            for idx in range(len(speech_snippets) - 1):
+                prev_end = segment_merging.capped_snippet_end(speech_snippets[idx])
+                next_start = float(speech_snippets[idx + 1]["start"])
+                if prev_end < start + MIN_SEGMENT_SECONDS:
+                    continue
+                if last_cta_end is not None and prev_end < last_cta_end:
+                    continue
+                if next_start - prev_end >= early_pause_cut_seconds:
+                    end = min(end, prev_end)
+                    break
+
+        if end - start >= MIN_SEGMENT_SECONDS:
+            result.append({"start": start, "end": end})
     return result

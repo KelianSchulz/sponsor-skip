@@ -52,3 +52,69 @@ def test_cta_too_far_after_the_intro_is_ignored():
     snippets = [snippet("this video is sponsored by Acme", 100.0), snippet("use code SAVE", 400.0)]
     hits = keyword_detector.find_anchor_hits(snippets)
     assert anchor_boundaries.adjust_segments_with_anchors(snippets, [], hits) == []
+
+
+def test_cap_segments_after_cta_and_early_sponsor_guards():
+    snippets = [
+        snippet("this video is brought to you by Acme", 1.0, 3.0),
+        snippet("check out the link in the description", 11.0, 3.0),
+        snippet("welcome back to the channel everyone", 16.0, 3.0),
+        snippet("today we test something cool", 20.0, 3.0),
+        snippet("this video is sponsored by Beta", 200.0, 3.0),
+        snippet("use code BETA for 10% off", 230.0, 3.0),
+        snippet("normal content continues here", 245.0, 3.0),
+    ]
+    hits = keyword_detector.find_anchor_hits(snippets)
+    transitions = keyword_detector.find_transition_indices(snippets)
+    raw = [{"start": 0.0, "end": 35.0}, {"start": 198.0, "end": 260.0}]
+
+    capped = anchor_boundaries.cap_segments_after_cta(
+        snippets,
+        raw,
+        hits,
+        max_after_cta_seconds=5.0,
+        max_after_cta_early_seconds=2.0,
+        transition_indices=transitions,
+        transition_cut="early",
+    )
+    assert len(capped) == 2
+    # Early segment capped at last_cta_end (14.0) + 2.0 = 16.0 (also transition at 16.0).
+    assert capped[0] == {"start": 0.0, "end": 16.0}
+    # Mid-roll segment capped at last_cta_end (233.0) + 5.0 = 238.0.
+    assert capped[1] == {"start": 198.0, "end": 238.0}
+
+
+def test_early_pause_cut_trims_music_bumper_without_cutting_before_later_cta():
+    # Early ad (0..12 s) followed by [Music] bumper and host intro at 18 s (no CTA): cut at 12 s.
+    snippets_no_cta = [
+        snippet("this video is brought to you by Acme", 0.0, 4.0),
+        snippet("great service for everyone", 8.0, 4.0),
+        snippet("[Music]", 13.0, 4.0),
+        snippet("hi everyone today we build a desk", 18.0, 4.0),
+    ]
+    capped_early = anchor_boundaries.cap_segments_after_cta(
+        snippets_no_cta,
+        [{"start": 0.0, "end": 30.0}],
+        keyword_detector.find_anchor_hits(snippets_no_cta),
+        max_after_cta_seconds=5.0,
+        early_pause_cut_seconds=4.5,
+    )
+    assert capped_early == [{"start": 0.0, "end": 12.0}]
+
+    # Early long ad (0..50 s) with a pause at 14..20 s BUT a closing CTA at 42 s: must NOT cut at 14 s.
+    snippets_later_cta = [
+        snippet("this video is brought to you by Acme", 0.0, 4.0),
+        snippet("quick story part one", 10.0, 4.0),
+        snippet("[Music]", 15.0, 4.0),
+        snippet("use my code SAVE for 20% off", 42.0, 4.0),
+        snippet("normal video starts now", 50.0, 4.0),
+    ]
+    capped_long = anchor_boundaries.cap_segments_after_cta(
+        snippets_later_cta,
+        [{"start": 0.0, "end": 65.0}],
+        keyword_detector.find_anchor_hits(snippets_later_cta),
+        max_after_cta_seconds=4.0,
+        max_after_cta_early_seconds=2.0,
+        early_pause_cut_seconds=4.5,
+    )
+    assert capped_long == [{"start": 0.0, "end": 48.0}]

@@ -24,9 +24,11 @@ import keyword_detector
 import segment_merging
 
 # Bump for every newly trained model (more data, new features, new parameters).
-DETECTOR_VERSION = 8
+# Keep DE_DETECTOR_VERSION separate so ml-de-v8 stays untouched when EN moves to v9.
+DETECTOR_VERSION = 9
+DE_DETECTOR_VERSION = 8
 METHOD_NAME = "ml-v" + str(DETECTOR_VERSION)
-DE_METHOD_NAME = "ml-de-v" + str(DETECTOR_VERSION)
+DE_METHOD_NAME = "ml-de-v" + str(DE_DETECTOR_VERSION)
 
 MODEL_PATH = Path(__file__).parent / "models" / (METHOD_NAME + ".joblib")
 DE_MODEL_PATH = Path(__file__).parent / "models" / (DE_METHOD_NAME + ".joblib")
@@ -117,8 +119,16 @@ def _score_compact_bundle(snippets, model, chapters=None, video_duration=None):
     causal_extra_rows = None
 
     if use_extra:
+        prox_mode = model.get("prox_after_intro_mode", "v8")
+        transition_indices = keyword_detector.find_transition_indices(snippets) if prox_mode == "gated" else None
         extra_rows = extra_features.compute_extra_features(
-            snippets, anchor_hits, chapters=chapters, video_duration=video_duration, causal=False
+            snippets,
+            anchor_hits,
+            chapters=chapters,
+            video_duration=video_duration,
+            causal=False,
+            prox_mode=prox_mode,
+            transition_indices=transition_indices,
         )
         causal_extra_rows = extra_features.compute_extra_features(
             snippets, anchor_hits, chapters=chapters, video_duration=video_duration, causal=True
@@ -221,6 +231,8 @@ def detect_segments_with_model(snippets, model, chapters=None, video_duration=No
         if decoder == "anchors" and model.get("use_anchor_boundaries", True):
             segments = anchor_boundaries.adjust_segments_with_anchors(snippets, segments, anchor_hits)
 
+    segments = apply_cta_cap(snippets, segments, anchor_hits, model)
+
     if model.get("use_chapters", True) and chapters:
         ch_offset = float(model.get("chapter_end_offset", chapter_detector.DEFAULT_CHAPTER_END_OFFSET_SECONDS))
         ch_segs = chapter_detector.sponsor_segments_from_chapters(
@@ -228,6 +240,28 @@ def detect_segments_with_model(snippets, model, chapters=None, video_duration=No
         )
         segments = chapter_detector.merge_chapter_and_detected_segments(ch_segs, segments)
     return segments
+
+
+def apply_cta_cap(snippets, segments, anchor_hits, model):
+    """ml-v9 structural guard (anchor_boundaries.cap_segments_after_cta); no-op for models without it."""
+    cap_seconds = model.get("cta_cap_seconds")
+    transition_cut = model.get("transition_cut", "off")
+    early_pause_cut = model.get("early_pause_cut_seconds")
+    if cap_seconds is None and transition_cut == "off" and early_pause_cut is None:
+        return segments
+    transition_indices = None
+    if transition_cut != "off":
+        transition_indices = keyword_detector.find_transition_indices(snippets)
+    return anchor_boundaries.cap_segments_after_cta(
+        snippets,
+        segments,
+        anchor_hits,
+        None if cap_seconds is None else float(cap_seconds),
+        max_after_cta_early_seconds=model.get("cta_cap_early_seconds"),
+        transition_indices=transition_indices,
+        transition_cut=transition_cut,
+        early_pause_cut_seconds=None if early_pause_cut is None else float(early_pause_cut),
+    )
 
 
 def detect_segments(snippets, chapters=None, video_duration=None):

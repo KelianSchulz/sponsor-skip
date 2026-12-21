@@ -1,6 +1,6 @@
 {
   "name": "sponsor-skip",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "description": "Sponsor Skip tooling and tests",
   "scripts": {

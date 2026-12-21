@@ -70,6 +70,16 @@ def export_model(model_path, output_path, min_abs_coef=DEFAULT_MIN_ABS_COEF):
             "min_abs_coef": min_abs_coef,
             "features": features,
         }
+        # Only include v9 English guard/prox fields when set, keeping ml-de-v8.json identical.
+        for optional_key in (
+            "prox_after_intro_mode",
+            "cta_cap_seconds",
+            "cta_cap_early_seconds",
+            "transition_cut",
+            "early_pause_cut_seconds",
+        ):
+            if loaded.get(optional_key) is not None:
+                payload[optional_key] = loaded[optional_key]
     else:
         vectorizer = loaded.named_steps["tfidf"]
         classifier = loaded.named_steps["classifier"]

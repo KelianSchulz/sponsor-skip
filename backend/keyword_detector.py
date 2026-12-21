@@ -78,6 +78,25 @@ CTA_PATTERNS = [
     r"\bend of advertisement\b",
 ]
 
+# Phrases that hand back from an ad read to the real video ("back to the video",
+# "anyway", "so, let's ...", a greeting right after a pre-roll ad). Not used by the
+# keyword detector itself: ml-v9 uses them to stop the "just after an intro" feature
+# and to cut segments that run past the hand-over. Chosen on training data, where
+# they occur 20-180x more often in the 15 s after an ad than inside it
+# (bare "so" was only 1.3x and is therefore not in the list).
+TRANSITION_PATTERNS = [
+    r"\b(back to|on with|onto) (the |this |today's |our |my )?(video|show|episode|story|topic|list|countdown|build|review|main event|content)\b",
+    r"\b(let's|lets|let us) (get |jump |dive |head |go )?(right )?(back|into it|into the video|started|begin)\b",
+    r"\bwith (all )?that (out of the way|being said|said)\b",
+    r"^(and )?anyways?\b",
+    r"\banyways? (back|let's|lets|now|moving|on|today|here|we)\b",
+    r"^(so|alright|all right|okay|ok|now) (let's|lets|back to|moving on|on with|today we|in today's|in this video|without further ado|with that|anyways?|first|here's|here is)\b",
+    r"^(hi|hey|hello) (everyone|everybody|guys|folks|there|friends)\b",
+    r"\bwelcome (back )?to (the|my|another|this|today's)\b",
+    r"\bwithout further ado\b",
+]
+TRANSITION_REGEXES = [re.compile(pattern) for pattern in TRANSITION_PATTERNS]
+
 # Explicit end-of-ad markers: never merge subsequent hits into the same cluster.
 EXPLICIT_STOP_PHRASES = [
     "werbung ende",
@@ -192,6 +211,26 @@ def find_anchor_hits(snippets):
         if role is not None:
             hits.append((index, role))
     return hits
+
+
+def find_transition_indices(snippets):
+    """Return snippet indices where a hand-back phrase (TRANSITION_PATTERNS) starts.
+
+    Matches across snippet i and i+1 (like CTA/intro anchors) so phrases broken
+    across two caption lines ("let's get" / "back to the video") are still caught.
+    """
+    indices = []
+    for index in range(len(snippets)):
+        own = normalize_text(snippets[index]["text"])
+        if not own:
+            continue
+        following = ""
+        if index + 1 < len(snippets):
+            following = normalize_text(snippets[index + 1]["text"])
+        joined = own + " " + following if following else own
+        if starts_in_first_part(TRANSITION_REGEXES, joined, len(own)):
+            indices.append(index)
+    return indices
 
 
 def find_keyword_hits(snippets):
