@@ -1,7 +1,7 @@
 """Python mirror of what the Store extension runs in the browser (extension/detector.js).
 
-v8 routing:
-  - en -> ml-v8 (compact TF-IDF + extra features + anchor boundaries + direct chapters)
+v9 / Store 1.0.0 routing:
+  - en -> ml-v9 (compact TF-IDF + gated extra features + EN browser HMM + CTA/early guards + direct chapters)
   - de -> ml-de-v8 (German browser-trained TF-IDF + 2-state HMM Viterbi + direct chapters)
   - other -> keyword-v8 (regex anchors + direct chapters)
 """

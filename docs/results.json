@@ -1,30 +1,48 @@
 {
-  "English (test split, 16 videos)": {
-    "keyword": {
-      "precision": 0.45,
-      "recall": 0.43
+  "English (live_test_en2, 30 videos)": {
+    "v7 (ml-v7)": {
+      "precision": 0.60,
+      "recall": 0.62,
+      "hits": 0.53
     },
-    "ml": {
-      "precision": 0.65,
-      "recall": 0.65
+    "v8 (ml-v8)": {
+      "precision": 0.77,
+      "recall": 0.64,
+      "hits": 0.53
     },
-    "embed": {
-      "precision": 0.53,
-      "recall": 0.57
+    "v9 (ml-v9)": {
+      "precision": 0.82,
+      "recall": 0.59,
+      "hits": 0.47
     }
   },
-  "German (de_ext, 60 videos)": {
-    "keyword": {
-      "precision": 0.42,
-      "recall": 0.24
+  "German (live_test DE, 24 videos)": {
+    "v7 (keyword-v7)": {
+      "precision": 0.69,
+      "recall": 0.18,
+      "hits": 0.09
     },
-    "ml": {
-      "precision": 0.49,
-      "recall": 0.08
+    "v8/v9 (ml-de-v8)": {
+      "precision": 0.93,
+      "recall": 0.67,
+      "hits": 0.77
+    }
+  },
+  "Combined Store (54 videos)": {
+    "v7 Store": {
+      "precision": 0.62,
+      "recall": 0.40,
+      "hits": 0.30
     },
-    "embed": {
-      "precision": 0.29,
-      "recall": 0.24
+    "v8 Store": {
+      "precision": 0.84,
+      "recall": 0.66,
+      "hits": 0.65
+    },
+    "v9 Store": {
+      "precision": 0.87,
+      "recall": 0.63,
+      "hits": 0.62
     }
   }
 }
