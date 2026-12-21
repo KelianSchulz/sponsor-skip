@@ -162,6 +162,30 @@ def check_split_overlaps(training_ids, test_split_ids, eval_dir):
         if len(overlap) > 0:
             problems.append("training and data/eval/" + folder_name + " share " + str(sorted(overlap)))
 
+    # Browser-collected training folders must never overlap test/calibration splits either.
+    browser_train_dir = eval_dir.parent / "browser_train"
+    if browser_train_dir.is_dir():
+        for lang_dir in sorted(browser_train_dir.iterdir()):
+            if not lang_dir.is_dir():
+                continue
+            bt_ids = set()
+            for json_file in lang_dir.glob("*.json"):
+                bt_ids.add(json_file.stem)
+            ids_file = lang_dir / "video_ids.txt"
+            if ids_file.exists():
+                for line in ids_file.read_text().splitlines():
+                    if line.strip() != "":
+                        bt_ids.add(line.strip())
+            overlap_test = bt_ids & test_split_ids
+            if len(overlap_test) > 0:
+                problems.append("browser_train/" + lang_dir.name + " and English test split share " + str(sorted(overlap_test)))
+            for folder_name, folder_ids in ids_by_folder.items():
+                overlap_eval = bt_ids & folder_ids
+                if len(overlap_eval) > 0:
+                    problems.append(
+                        "browser_train/" + lang_dir.name + " and data/eval/" + folder_name + " share " + str(sorted(overlap_eval))
+                    )
+
     # Calibration vs. test: a threshold tuned on a test video makes the test numbers too good.
     for calibration_name, calibration_ids in ids_by_folder.items():
         if not is_calibration_folder(calibration_name):

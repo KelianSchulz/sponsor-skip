@@ -98,6 +98,11 @@ def excluded_video_ids(data_dir, ignored_folder=None):
         for external_folder in external_dir.glob("videos_*"):
             if external_folder.is_dir() and external_folder != ignored_folder:
                 excluded = excluded | ids_in_folder(external_folder)
+    browser_train_dir = data_dir / "browser_train"
+    if browser_train_dir.exists():
+        for lang_folder in browser_train_dir.iterdir():
+            if lang_folder.is_dir() and lang_folder != ignored_folder:
+                excluded = excluded | ids_in_folder(lang_folder)
     return excluded
 
 
