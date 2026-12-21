@@ -85,7 +85,21 @@ def is_live_calibration_video(video_id):
 
 
 def load_live_videos(eval_dir, part):
-    """part: "all", "calib" or "test" (see is_live_calibration_video)."""
+    """part: "all", "calib" or "test".
+
+    Prefers frozen eval/live_calib and eval/live_test folders when present;
+    falls back to legacy eval/live + hash split (used in older unit tests).
+    """
+    calib_dir = eval_dir / "live_calib"
+    test_dir = eval_dir / "live_test"
+    if calib_dir.is_dir() or test_dir.is_dir():
+        videos = []
+        if part in ("all", "calib") and calib_dir.is_dir():
+            videos.extend(load_videos(calib_dir))
+        if part in ("all", "test") and test_dir.is_dir():
+            videos.extend(load_videos(test_dir))
+        return videos
+
     videos = []
     for video in load_videos(eval_dir / LIVE_FOLDER):
         is_calibration = is_live_calibration_video(video["video_id"])
@@ -800,8 +814,17 @@ def collect_summary_rows(arguments):
             # "live" = all live videos (includes the calibration half!), "live_test" = test half only.
             videos = load_live_videos(arguments.eval_dir, "all" if folder_name == "live" else "test")
             if len(videos) == 0:
-                print("No live videos in", arguments.eval_dir / LIVE_FOLDER, "- skipping", folder_name)
+                print("No live videos in", arguments.eval_dir, "- skipping", folder_name)
                 continue
+            by_lang = {}
+            for video in videos:
+                lang = video.get("language") or "unknown"
+                by_lang.setdefault(lang, []).append(video)
+            if len(by_lang) > 1:
+                for lang in sorted(by_lang.keys()):
+                    summary_rows.extend(
+                        evaluate_all_methods(by_lang[lang], lang, folder_name + " (" + lang + ")", arguments.per_video)
+                    )
             summary_rows.extend(evaluate_all_methods(videos, "", folder_name, arguments.per_video))
             continue
         videos_dir = arguments.eval_dir / folder_name

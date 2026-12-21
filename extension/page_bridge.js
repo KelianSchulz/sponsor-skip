@@ -201,6 +201,188 @@
     return usableTracks[0];
   }
 
+  function textFromYouTubeLabel(label) {
+    if (!label) {
+      return "";
+    }
+    if (typeof label === "string") {
+      return label.trim();
+    }
+    if (typeof label.simpleText === "string") {
+      return label.simpleText.trim();
+    }
+    if (Array.isArray(label.runs)) {
+      let combined = "";
+      for (const run of label.runs) {
+        if (run && typeof run.text === "string") {
+          combined += run.text;
+        }
+      }
+      return combined.trim();
+    }
+    return "";
+  }
+
+  // Parses YouTube description timestamps ("0:00 Intro", "1:45 Sponsor", ...) into chapters.
+  // Mirrors backend/enrich_metadata.py parse_chapters_from_description().
+  function parseChaptersFromDescription(description, durationSeconds) {
+    if (typeof description !== "string" || !description || !(durationSeconds > 0)) {
+      return [];
+    }
+    const raw = [];
+    const timestampPattern = /(?:^|[\s(\[\-–—|])(?:(\d{1,2}):)?(\d{1,2}):(\d{2})(?=$|[\s)\]\-–—|:])/;
+    const lines = description.split(/\r?\n/);
+    for (const rawLine of lines) {
+      const line = rawLine.trim();
+      if (!line) {
+        continue;
+      }
+      const match = timestampPattern.exec(line);
+      if (!match) {
+        continue;
+      }
+      const matchStart = match.index;
+      const matchEnd = match.index + match[0].length;
+      if (matchStart > 12 && matchEnd < line.length - 3) {
+        continue;
+      }
+      const hours = match[1] ? Number.parseInt(match[1], 10) : 0;
+      const minutes = Number.parseInt(match[2], 10);
+      const seconds = Number.parseInt(match[3], 10);
+      if (minutes >= 60 || seconds >= 60) {
+        continue;
+      }
+      const startSeconds = hours * 3600 + minutes * 60 + seconds;
+      const rawTitle = (line.slice(0, matchStart) + " " + line.slice(matchEnd)).trim();
+      const title = rawTitle.replace(/^[\s\-–—:|()\[\]•·]+|[\s\-–—:|()\[\]•·]+$/g, "").trim();
+      if (title) {
+        raw.push({ start: startSeconds, title: title });
+      }
+    }
+    // YouTube requires at least 3 ascending timestamps starting at 0:00.
+    if (raw.length < 3 || raw[0].start !== 0) {
+      return [];
+    }
+    for (let i = 1; i < raw.length; i += 1) {
+      if (raw[i].start <= raw[i - 1].start) {
+        return [];
+      }
+    }
+    if (raw[raw.length - 1].start >= durationSeconds) {
+      return [];
+    }
+    const chapters = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const endSeconds = i + 1 < raw.length ? raw[i + 1].start : durationSeconds;
+      chapters.push({ title: raw[i].title, start: raw[i].start, end: endSeconds });
+    }
+    return chapters;
+  }
+
+  // Reads chapterRenderer entries from ytInitialData / ytd-watch-flexy.data, verifying videoId
+  // so stale SPA data from the previous video is never returned.
+  function extractChaptersFromWatchData(watchResponse, videoId, durationSeconds) {
+    if (!watchResponse || typeof watchResponse !== "object") {
+      return [];
+    }
+    const endpoint = watchResponse.currentVideoEndpoint;
+    const responseVideoId = endpoint && endpoint.watchEndpoint ? endpoint.watchEndpoint.videoId : null;
+    if (responseVideoId !== videoId) {
+      return [];
+    }
+    const stack = [watchResponse];
+    let descriptionChapters = null;
+    let autoChapters = null;
+    while (stack.length > 0) {
+      const node = stack.pop();
+      if (!node || typeof node !== "object") {
+        continue;
+      }
+      const markersMap = node.multiMarkersPlayerBarRenderer && node.multiMarkersPlayerBarRenderer.markersMap;
+      if (Array.isArray(markersMap)) {
+        for (const entry of markersMap) {
+          if (!entry || !entry.value || !Array.isArray(entry.value.chapters)) {
+            continue;
+          }
+          if (entry.key === "DESCRIPTION_CHAPTERS" && entry.value.chapters.length > 0) {
+            descriptionChapters = entry.value.chapters;
+          } else if (entry.key === "AUTO_CHAPTERS" && entry.value.chapters.length > 0 && autoChapters === null) {
+            autoChapters = entry.value.chapters;
+          }
+        }
+      }
+      for (const key of Object.keys(node)) {
+        const child = node[key];
+        if (child && typeof child === "object") {
+          stack.push(child);
+        }
+      }
+    }
+    const chosen = descriptionChapters || autoChapters;
+    if (!chosen || chosen.length === 0) {
+      return [];
+    }
+    const parsed = [];
+    for (const item of chosen) {
+      const renderer = item && item.chapterRenderer;
+      if (!renderer) {
+        continue;
+      }
+      const startMs = Number(renderer.timeRangeStartMillis);
+      const title = textFromYouTubeLabel(renderer.title);
+      if (Number.isFinite(startMs) && startMs >= 0 && title) {
+        parsed.push({ start: startMs / 1000, title: title });
+      }
+    }
+    if (parsed.length === 0) {
+      return [];
+    }
+    parsed.sort(function (first, second) {
+      return first.start - second.start;
+    });
+    const chapters = [];
+    for (let i = 0; i < parsed.length; i += 1) {
+      const start = parsed[i].start;
+      let end = null;
+      if (i + 1 < parsed.length) {
+        end = parsed[i + 1].start;
+      } else if (durationSeconds > start) {
+        end = durationSeconds;
+      }
+      if (end !== null && end > start) {
+        chapters.push({ title: parsed[i].title, start: start, end: end });
+      }
+    }
+    return chapters;
+  }
+
+  function extractVideoMetadata(playerResponse, watchCandidates, videoId) {
+    let videoDuration = null;
+    let shortDescription = "";
+    if (playerResponse && playerResponse.videoDetails && playerResponse.videoDetails.videoId === videoId) {
+      const rawLength = Number(playerResponse.videoDetails.lengthSeconds);
+      if (Number.isFinite(rawLength) && rawLength > 0) {
+        videoDuration = rawLength;
+      }
+      if (typeof playerResponse.videoDetails.shortDescription === "string") {
+        shortDescription = playerResponse.videoDetails.shortDescription;
+      }
+    }
+    let chapters = [];
+    if (Array.isArray(watchCandidates)) {
+      for (const candidate of watchCandidates) {
+        chapters = extractChaptersFromWatchData(candidate, videoId, videoDuration);
+        if (chapters.length > 0) {
+          break;
+        }
+      }
+    }
+    if (chapters.length === 0 && shortDescription && videoDuration) {
+      chapters = parseChaptersFromDescription(shortDescription, videoDuration);
+    }
+    return { videoDuration: videoDuration, chapters: chapters };
+  }
+
   // Only under Node: no window there. (Checking window first means a stray global
   // named "module" on youtube.com can never switch the bridge off.)
   if (typeof window === "undefined" && typeof module !== "undefined" && module.exports) {
@@ -212,6 +394,9 @@
       restoreCaptionStorage: restoreCaptionStorage,
       findTranscriptParams: findTranscriptParams,
       pickAndroidCaptionTrack: pickAndroidCaptionTrack,
+      parseChaptersFromDescription: parseChaptersFromDescription,
+      extractChaptersFromWatchData: extractChaptersFromWatchData,
+      extractVideoMetadata: extractVideoMetadata,
     };
     return;
   }
@@ -646,6 +831,8 @@
         ok = true;
       }
     }
+    const watchFlexy = document.querySelector("ytd-watch-flexy");
+    const metadata = extractVideoMetadata(playerResponse, [watchFlexy ? watchFlexy.data : null, window.ytInitialData], videoId);
     window.postMessage(
       {
         type: TRACKS_RESPONSE_TYPE,
@@ -653,6 +840,8 @@
         videoId: videoId,
         ok: ok,
         tracks: tracks,
+        chapters: metadata.chapters,
+        videoDuration: metadata.videoDuration,
       },
       "*"
     );
