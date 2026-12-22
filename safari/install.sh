@@ -22,6 +22,11 @@
 # -o pipefail: a pipeline fails if any part of it fails.
 set -euo pipefail
 
+# Python must not write .pyc caches anywhere during installation: Apple's
+# /usr/bin/python3 would put them into ~/Library/Caches/com.apple.python/,
+# outside our folders, where uninstall.sh could not clean them up.
+export PYTHONDONTWRITEBYTECODE=1
+
 LABEL="io.github.kelianschulz.sponsor-skip.safari"
 INSTALL_DIR="$HOME/Library/Application Support/sponsor-skip-safari"
 APP_DIR="$INSTALL_DIR/app"

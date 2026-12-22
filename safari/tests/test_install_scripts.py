@@ -364,3 +364,23 @@ def test_manifest_files_exist_and_cover_detector_imports():
                 candidate = "backend/" + name.split(".")[0] + ".py"
                 if (repo_root / candidate).is_file():
                     to_visit.append(candidate)
+
+
+def test_install_and_uninstall_leave_home_empty(sandbox):
+    """Real MANIFEST, real self-check: after uninstall no file may remain in HOME."""
+    env = dict(sandbox["env"])
+    del env["SPONSOR_SKIP_SELFCHECK_CMD"]
+    # Apple's Python is the one that writes caches into ~/Library/Caches, so use
+    # it when it is a real interpreter (Command Line Tools installed).
+    apple_python = Path("/usr/bin/python3")
+    has_tools = subprocess.run(["/usr/bin/xcode-select", "-p"], capture_output=True).returncode == 0
+    if apple_python.exists() and has_tools:
+        env["SPONSOR_SKIP_PYTHON"] = str(apple_python)
+    assert_success(run_script(SAFARI_DIR / "install.sh", env))
+    assert_success(run_script(SAFARI_DIR / "uninstall.sh", env))
+    home = Path(env["HOME"])
+    leftovers = []
+    for path in home.rglob("*"):
+        if path.is_file():
+            leftovers.append(str(path.relative_to(home)))
+    assert leftovers == []
