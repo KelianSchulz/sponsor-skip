@@ -46,12 +46,16 @@ flowchart LR
 | `extension/content.js`, `content.css` | Player button UI (`Skip sponsor · XX s`), SPA navigation tracking, Shorts/livestream guards |
 | `extension/popup.html`, `popup.js` | Extension popup: toggle, detected segment list, active detector badge, license attributions |
 | `tools/build_extension.js` | Packages `dist/store/` and `dist/sponsor-skip-store.zip` (`npm run build:store`) |
+| `tools/safari_companion.py` | macOS Safari companion (zero-dependency stdlib + AppleEvents IPC + optional `launchd` autostart) |
+| `tools/safari_bridge_shim.js` | Self-contained JS shim injecting unmodified extension runtime scripts into Safari YouTube tabs |
 | `tools/browser_test.js` | Headed Playwright Chromium end-to-end test (captions, local detection, button click, seek) |
 | `tools/collect_live_set.js` | Collects browser-format caption datasets + SponsorBlock categories + YouTube chapters (strict rate limits) |
+| `backend/json_store_detector.py` | Pure-stdlib Python JSON model detector (`ml-v9.json`, `ml-de-v8.json`, `keyword-v8`) with exact parity for stock macOS `/usr/bin/python3` |
 | `backend/store_detector.py`, `ml_detector.py`, `hmm_decoder.py`, `extra_features.py`, `anchor_boundaries.py`, `chapter_detector.py`, `keyword_detector.py` | Python reference detectors, feature extraction, HMM decoder, and structural boundary guards |
 | `backend/train_v8_models.py`, `train_v9_en_model.py`, `export_ml_json.py` | Model training and exact-parity JSON export |
 | `backend/check_splits.py` | Leakage guard: zero video overlap across all roles + zero channel overlap for `eval/live_test_en2` |
 | `backend/evaluate.py`, `evaluate_v9_final.py`, `plot_results.py` | Segment-level evaluation (P, R, F1, IoU ≥ 0.5 hits, overshoot percentiles, outside shares) and chart generation |
+| `docs/SAFARI.md` | Setup guide, architecture diagram, CLI reference, and troubleshooting for Safari on macOS |
 | `docs/index.html`, `docs/privacy-policy.html` | Static GitHub Pages landing page (`https://kelianschulz.github.io/sponsor-skip/`) and privacy policy |
 
 ## Caption sources and Android InnerTube fallback
@@ -135,7 +139,8 @@ Requirements: Node.js 20+ (for extension tests and Store packaging), Python 3 (t
 ```bash
 npm install                               # Playwright devDependency for browser_test.js (optional for build)
 npm run build:store                       # outputs dist/store/ and dist/sponsor-skip-store.zip (1.25 MB, v1.0.0)
-npm run test:extension                    # 39 Node tests (caption parsers, detector rules, Python <-> JS parity)
+npm run test:extension                    # Node tests (caption parsers, detector rules, Python <-> JS parity, Safari bridge)
+python3 tools/safari_companion.py --check # macOS Safari companion diagnostics (EN/DE ML self-test, bundle build, Safari IPC)
 ```
 
 **Python backend, tests, and offline evaluation**
@@ -146,7 +151,7 @@ Committed models live in `backend/models/` (`ml-v9.joblib`, `ml-de-v8.joblib`) a
 cd backend
 python3 -m venv .venv
 .venv/bin/pip install -r requirements.txt
-.venv/bin/python -m pytest                # 227 unit tests, no network needed
+.venv/bin/python -m pytest                # Python unit tests, no network needed
 .venv/bin/python check_splits.py          # verifies zero video overlap + live_test_en2 channel isolation
 .venv/bin/python plot_results.py ../docs/results.json ../docs/results.png
 ```

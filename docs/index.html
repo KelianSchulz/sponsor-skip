@@ -2746,12 +2746,30 @@
               <strong>Prefer building from source?</strong> Requires Node.js 20+ &mdash; outputs <span class="mono">dist/store/</span>.
             </div>
             <div class="source-cmd-wrap">
-              <code>git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; npm run build:store</code>
+              <code>git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; cd sponsor-skip &amp;&amp; npm run build:store</code>
               <button
                 type="button"
                 class="copy-btn"
                 id="copy-build-cmd"
-                data-copy-text="git clone https://github.com/KelianSchulz/sponsor-skip.git && npm run build:store"
+                data-copy-text="git clone https://github.com/KelianSchulz/sponsor-skip.git && cd sponsor-skip && npm run build:store"
+              >
+                <span>Copy</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="source-build-strip">
+            <div class="source-build-label">
+              <strong>Using Safari on macOS?</strong> Zero extension or Xcode &mdash; runs with built-in <span class="mono">python3</span>.
+              <a class="inline-link" href="https://github.com/KelianSchulz/sponsor-skip/blob/main/docs/SAFARI.md" target="_blank" rel="noopener noreferrer">Setup guide &rarr;</a>
+            </div>
+            <div class="source-cmd-wrap">
+              <code>python3 tools/safari_companion.py</code>
+              <button
+                type="button"
+                class="copy-btn"
+                id="copy-safari-cmd"
+                data-copy-text="python3 tools/safari_companion.py"
               >
                 <span>Copy</span>
               </button>
