@@ -47,6 +47,10 @@ var safari = Application("Safari");
 function listTabs() {
   // Two bulk Apple Events (all window ids, all tab URLs) instead of one per tab.
   var windowIds = safari.windows.id();
+  // Re-check between the two events so a Cmd-Q in between cannot relaunch Safari.
+  if (!safari.running()) {
+    return { ok: true, running: false };
+  }
   var urlsPerWindow = safari.windows.tabs.url();
   if (windowIds.length !== urlsPerWindow.length) {
     // A window opened/closed between the two calls; the next poll will be consistent.
@@ -59,12 +63,30 @@ function listTabs() {
   return { ok: true, running: true, windows: windows };
 }
 
+// Apple Event error numbers for "object does not exist" / "invalid index":
+// the tab or window was closed between our "list" and this command.
+var GONE_ERRORS = [-1728, -1719];
+
 function runJavaScript(command) {
-  var tab = safari.windows.byId(command.window).tabs[command.tab - 1];
+  var tab;
+  var currentUrl;
+  try {
+    tab = safari.windows.byId(command.window).tabs[command.tab - 1];
+    currentUrl = tab.url();
+  } catch (error) {
+    if (GONE_ERRORS.indexOf(error.errorNumber) >= 0) {
+      return { ok: false, kind: "tab_changed", url: null };
+    }
+    throw error;
+  }
   // Tab indexes shift when tabs close or move: only run code in the tab we meant.
-  var currentUrl = tab.url();
   if (command.url && currentUrl !== command.url) {
     return { ok: false, kind: "tab_changed", url: currentUrl };
+  }
+  // Safari may have quit since the check at the top of the loop; any further
+  // Apple Event would launch it again, so check right before the expensive call.
+  if (!safari.running()) {
+    return { ok: true, running: false };
   }
   var result = safari.doJavaScript(command.code, { in: tab });
   return { ok: true, running: true, result: result === undefined ? null : result };

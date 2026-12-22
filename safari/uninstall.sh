@@ -53,6 +53,8 @@ remove_path() {
 remove_path "$PLIST_PATH"
 remove_path "$INSTALL_DIR"
 remove_path "$LOG_DIR"
+# Log file of the v1.0 companion (tools/safari_companion.py --install-autostart).
+remove_path "$HOME/Library/Logs/SponsorSkip-Safari.log"
 
 echo
 echo "Sponsor Skip for Safari is uninstalled."

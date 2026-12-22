@@ -130,12 +130,12 @@ def test_bundle_contains_unmodified_extension_files_and_no_markers():
 def test_detection_uses_same_methods_as_chrome_and_caches(tmp_path):
     db_path = tmp_path / "cache.sqlite3"
     requests = [
-        {"requestId": 1, "cacheKey": "tx:en1:en", "type": "detectSegmentsFromTranscript",
-         "videoId": "en1", "language": "en", "snippets": ENGLISH, "videoDuration": 600.0},
-        {"requestId": 2, "cacheKey": "tx:de1:de", "type": "detectSegmentsFromTranscript",
-         "videoId": "de1", "language": "de", "snippets": GERMAN, "videoDuration": 400.0},
-        {"requestId": 3, "cacheKey": "tx:fr1:fr", "type": "detectSegmentsFromTranscript",
-         "videoId": "fr1", "language": "fr", "snippets": ENGLISH, "videoDuration": 600.0},
+        {"requestId": 1, "cacheKey": "tx:enVideo0001:en", "type": "detectSegmentsFromTranscript",
+         "videoId": "enVideo0001", "language": "en", "snippets": ENGLISH, "videoDuration": 600.0},
+        {"requestId": 2, "cacheKey": "tx:deVideo0001:de", "type": "detectSegmentsFromTranscript",
+         "videoId": "deVideo0001", "language": "de", "snippets": GERMAN, "videoDuration": 400.0},
+        {"requestId": 3, "cacheKey": "tx:frVideo0001:fr", "type": "detectSegmentsFromTranscript",
+         "videoId": "frVideo0001", "language": "fr", "snippets": ENGLISH, "videoDuration": 600.0},
     ]
     deliveries = companion_module.handle_tab_requests(requests, use_cache=True, db_path=db_path)
     methods = []
@@ -158,7 +158,7 @@ def test_detection_matches_store_detector_used_by_parity_tests(tmp_path):
     # backend/tests/test_json_store_detector.py; here we make sure the companion
     # passes chapters and duration through unchanged.
     chapters = [{"title": "Sponsor", "start": 100.0}, {"title": "Build", "start": 126.0}]
-    request = {"requestId": 1, "cacheKey": "k", "type": "detectSegmentsFromTranscript", "videoId": "x",
+    request = {"requestId": 1, "cacheKey": "k", "type": "detectSegmentsFromTranscript", "videoId": "xVideo00001",
                "language": "en", "snippets": ENGLISH, "chapters": chapters, "videoDuration": 600.0}
     delivered = companion_module.handle_tab_requests([request], use_cache=False)[0]["response"]
     direct = companion_module.json_store_detector.detect_with_method(
@@ -171,17 +171,17 @@ def test_detection_matches_store_detector_used_by_parity_tests(tmp_path):
 def test_get_segments_is_cache_only_and_never_fetches_youtube(tmp_path):
     db_path = tmp_path / "cache.sqlite3"
     miss = companion_module.handle_tab_requests(
-        [{"requestId": 1, "cacheKey": "id:abc", "type": "getSegments", "videoId": "abc"}], db_path=db_path
+        [{"requestId": 1, "cacheKey": "id:abcVideo001", "type": "getSegments", "videoId": "abcVideo001"}], db_path=db_path
     )
     assert miss[0]["response"] == {"ok": False, "error": "Captions unavailable"}
 
     companion_module.handle_tab_requests(
-        [{"requestId": 2, "cacheKey": "tx:abc:en", "type": "detectSegmentsFromTranscript",
-          "videoId": "abc", "language": "en", "snippets": ENGLISH, "videoDuration": 600.0}],
+        [{"requestId": 2, "cacheKey": "tx:abcVideo001:en", "type": "detectSegmentsFromTranscript",
+          "videoId": "abcVideo001", "language": "en", "snippets": ENGLISH, "videoDuration": 600.0}],
         db_path=db_path,
     )
     hit = companion_module.handle_tab_requests(
-        [{"requestId": 3, "cacheKey": "id:abc", "type": "getSegments", "videoId": "abc"}], db_path=db_path
+        [{"requestId": 3, "cacheKey": "id:abcVideo001", "type": "getSegments", "videoId": "abcVideo001"}], db_path=db_path
     )
     assert hit[0]["response"]["ok"] is True
     assert hit[0]["response"]["cached"] is True
@@ -485,3 +485,84 @@ def test_logging_writes_to_log_dir(tmp_path):
     for handler in list(companion_module.logger.handlers):
         handler.close()
         companion_module.logger.removeHandler(handler)
+
+
+# --- review fixes ----------------------------------------------------------------
+
+
+def test_tab_closed_mid_round_does_not_stall_other_tabs(tmp_path):
+    companion, bridge, _clock = make_companion(tmp_path)
+    bridge.windows = [{"id": 1, "urls": [WATCH_URL_1, WATCH_URL_2]}]
+    bridge.page_answers[WATCH_URL_1] = [{"ok": False, "error": "Can't get tab 1", "number": -1728}]
+    bridge.page_answers[WATCH_URL_2] = ["NEEDS_INJECT", "IDLE"]
+    assert companion.tick() == companion_module.INTERVAL_HOT
+    assert len(bridge.injections()) == 1
+    assert (1, 1) not in companion.tabs
+
+
+def test_safari_quitting_during_inject_is_not_counted(tmp_path):
+    class QuittingBridge(FakeBridge):
+        def request(self, command, timeout=20.0):
+            if command["op"] == "js" and command["code"] == "BUNDLE":
+                self.calls.append(command)
+                return {"ok": True, "running": False}
+            return FakeBridge.request(self, command, timeout)
+
+    companion, bridge, _clock = make_companion(tmp_path, QuittingBridge())
+    bridge.windows = [{"id": 1, "urls": [WATCH_URL_1]}]
+    bridge.page_answers[WATCH_URL_1] = ["NEEDS_INJECT"]
+    assert companion.tick() == companion_module.INTERVAL_SAFARI_CLOSED
+    assert companion.stats["injected"] == 0
+
+
+def test_page_data_is_validated(tmp_path):
+    bad_requests = [
+        {"requestId": 1, "type": "detectSegmentsFromTranscript", "videoId": "../../etc", "language": "en",
+         "snippets": ENGLISH},
+        {"requestId": 2, "type": "detectSegmentsFromTranscript", "videoId": "Wtg_dseSNeU", "language": "en",
+         "snippets": "not a list"},
+        {"requestId": 3, "type": "detectSegmentsFromTranscript", "videoId": "Wtg_dseSNeU", "language": "en",
+         "snippets": [{"text": "x", "start": 0, "duration": 1}] * (companion_module.MAX_SNIPPETS + 1)},
+    ]
+    deliveries = companion_module.handle_tab_requests(bad_requests, db_path=tmp_path / "c.sqlite3")
+    for delivery in deliveries:
+        assert delivery["response"]["ok"] is False
+    assert companion_module.handle_tab_requests(5) == []
+    many = [{"requestId": i, "type": "nope"} for i in range(100)]
+    assert len(companion_module.handle_tab_requests(many)) == companion_module.MAX_REQUESTS_PER_POLL
+
+
+def test_malformed_poll_payload_does_not_crash_round(tmp_path, caplog):
+    companion, bridge, _clock = make_companion(tmp_path)
+    bridge.windows = [{"id": 1, "urls": [WATCH_URL_1]}]
+    forged = {"requests": 5, "events": [{"videoId": "x\nFAKE LOG LINE", "status": "ready\nFAKE"}]}
+    bridge.page_answers[WATCH_URL_1] = [json.dumps(forged)]
+    caplog.set_level(logging.INFO, logger="sponsor_skip_safari")
+    companion_module.logger.propagate = True
+    try:
+        assert companion.tick() == companion_module.INTERVAL_HOT
+    finally:
+        companion_module.logger.propagate = False
+    assert "FAKE" not in caplog.text
+
+
+def test_stop_request_ends_round_and_bridge_wait_early(tmp_path):
+    stop = {"value": False}
+    companion, bridge, _clock = make_companion(tmp_path)
+    companion.should_stop = lambda: stop["value"]
+    bridge.windows = [{"id": 1, "urls": [WATCH_URL_1, WATCH_URL_2]}]
+    stop["value"] = True
+    companion.tick()
+    assert bridge.js_calls() == []
+
+    import time as time_module
+    hanging = companion_module.SafariBridge(
+        command=[sys.executable, "-c", FAKE_BRIDGE], should_stop=lambda: stop["value"]
+    )
+    try:
+        started = time_module.monotonic()
+        answer = hanging.request({"op": "hang"}, timeout=10)
+        assert answer["ok"] is False
+        assert time_module.monotonic() - started < 3
+    finally:
+        hanging.close()

@@ -34,7 +34,7 @@ Sponsor Skip also runs in **Safari on macOS** (v1.1.0) — without a Safari exte
 
 ### Install (3 commands)
 
-Requirements: macOS with Safari and Python ≥ 3.9 (the built-in `/usr/bin/python3` from the Command Line Tools works). No `sudo` needed.
+Requirements: macOS with Safari and Python ≥ 3.9. The installer prefers Apple's `/usr/bin/python3` (Command Line Tools) and otherwise uses `python3` from your `PATH`. No `sudo` needed.
 
 ```bash
 git clone https://github.com/KelianSchulz/sponsor-skip.git
@@ -77,7 +77,8 @@ This stops the background agent and deletes its LaunchAgent file, the install fo
 
 - **macOS + Safari desktop only:** no Safari Web Extension, no iPhone/iPad.
 - **Requires the global developer setting** described above.
-- **Slightly delayed button:** the companion checks Safari every few seconds, so the button can appear ~1–3 s later than in Chrome.
+- **Slightly delayed button:** the companion checks Safari every few seconds, so the button can appear ~1–3 s later than in Chrome (up to ~15 s after a full page reload).
+- **Upgrading from the first Safari version** (`tools/safari_companion.py --install-autostart`): run `./safari/install.sh` or `./safari/uninstall.sh` once after `git pull`, see [`docs/SAFARI.md`](docs/SAFARI.md#upgrading-from-the-v10-companion-pr-64).
 - **No popup or on/off toggle:** to pause it, run `launchctl bootout gui/$(id -u)/io.github.kelianschulz.sponsor-skip.safari` (it starts again at the next login), or uninstall.
 - **Only `www.youtube.com`** pages that Safari has actually loaded (background tabs work; private windows were not tested).
 - **After pausing or uninstalling**, tabs that are already open keep the button until they are reloaded.

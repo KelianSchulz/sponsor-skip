@@ -29,6 +29,7 @@ import logging
 import logging.handlers
 import os
 from pathlib import Path
+import re
 import select
 import signal
 import subprocess
@@ -71,6 +72,16 @@ HOT_SECONDS = 45.0
 SWEEP_SECONDS = 15.0
 PERMISSION_LOG_THROTTLE_SECONDS = 60.0
 BRIDGE_TIMEOUT_SECONDS = 20.0
+LOCK_RETRY_SECONDS = 30.0
+
+# Limits for data coming from the page. The injected object lives in the page's
+# own JavaScript world, so other scripts on youtube.com could send us anything.
+MAX_REQUESTS_PER_POLL = 20
+MAX_EVENTS_PER_POLL = 25
+MAX_SNIPPETS = 20000
+VIDEO_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{11}$")
+# Apple Event errors "object does not exist" / "invalid index": the tab was closed.
+TAB_GONE_ERROR_NUMBERS = (-1728, -1719)
 
 # Statuses content.js reports when it is done with a video; after one of these
 # a tab needs no more fast polling until its URL changes again.
@@ -131,7 +142,15 @@ def is_youtube_url(url: object) -> bool:
 class SafariBridge:
     """Owns the long-running osascript process and does one request/answer at a time."""
 
-    def __init__(self, script_path: Path = BRIDGE_SCRIPT_PATH, command: list[str] | None = None):
+    def __init__(
+        self,
+        script_path: Path = BRIDGE_SCRIPT_PATH,
+        command: list[str] | None = None,
+        should_stop=None,
+    ):
+        # should_stop: optional function; when it returns True we stop waiting
+        # for an answer, so SIGTERM does not have to wait for a 20 s timeout.
+        self.should_stop = should_stop
         if command is None:
             command = [OSASCRIPT_PATH, "-l", "JavaScript", str(script_path)]
         self.command = command
@@ -158,7 +177,8 @@ class SafariBridge:
             # Closing stdin makes the bridge's read loop see EOF and exit cleanly.
             if process.stdin is not None:
                 process.stdin.close()
-            process.wait(timeout=3)
+            # 1 s is plenty for a clean exit and stays well inside launchd's 20 s stop timeout.
+            process.wait(timeout=1)
         except (OSError, subprocess.TimeoutExpired):
             process.kill()
             process.wait()
@@ -169,10 +189,13 @@ class SafariBridge:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
                 return None
-            # select() waits until the pipe has data, without busy-looping.
-            ready, _unused_w, _unused_x = select.select([self.process.stdout], [], [], remaining)
-            if not ready:
+            if self.should_stop is not None and self.should_stop():
                 return None
+            # select() waits until the pipe has data, without busy-looping. We wake up
+            # at least every 0.5 s to notice a stop request.
+            ready, _unused_w, _unused_x = select.select([self.process.stdout], [], [], min(remaining, 0.5))
+            if not ready:
+                continue
             chunk = os.read(self.process.stdout.fileno(), 65536)
             if chunk == b"":
                 return None
@@ -244,12 +267,24 @@ def format_permission_help(error_kind: str) -> str:
 # ---------------------------------------------------------------------------
 
 
+def is_valid_video_id(video_id: object) -> bool:
+    return isinstance(video_id, str) and VIDEO_ID_PATTERN.match(video_id) is not None
+
+
 def _handle_detect_from_transcript(request: dict, use_cache: bool, db_path: Path | None) -> dict:
-    video_id = str(request.get("videoId") or "")
-    language = str(request.get("language") or "")
-    snippets = request.get("snippets") or []
-    chapters = request.get("chapters") or []
+    video_id = request.get("videoId")
+    if not is_valid_video_id(video_id):
+        return {"ok": False, "error": "Invalid video id"}
+    language = str(request.get("language") or "")[:20]
+    snippets = request.get("snippets")
+    if not isinstance(snippets, list) or len(snippets) > MAX_SNIPPETS:
+        return {"ok": False, "error": "Invalid snippets"}
+    chapters = request.get("chapters")
+    if not isinstance(chapters, list):
+        chapters = []
     video_duration = request.get("videoDuration")
+    if not isinstance(video_duration, (int, float)) or isinstance(video_duration, bool):
+        video_duration = None
 
     method = json_store_detector.choose_method_name(language)
     if use_cache and video_id:
@@ -275,8 +310,8 @@ def _handle_get_segments(request: dict, use_cache: bool, db_path: Path | None) -
     # content.js asks for this only when the in-page transcript failed. The Chrome
     # store build answers from its cache only; we do the same and never fetch
     # anything from YouTube in Python.
-    video_id = str(request.get("videoId") or "")
-    if use_cache and video_id:
+    video_id = request.get("videoId")
+    if use_cache and is_valid_video_id(video_id):
         cached_language = cache.get_cached_language(video_id, db_path=db_path)
         if cached_language:
             method = json_store_detector.choose_method_name(cached_language)
@@ -289,7 +324,9 @@ def _handle_get_segments(request: dict, use_cache: bool, db_path: Path | None) -
 def handle_tab_requests(requests: list, use_cache: bool = True, db_path: Path | None = None) -> list[dict]:
     """Answer every queued page request; returns the list delivered back to the page."""
     deliveries = []
-    for request in requests:
+    if not isinstance(requests, list):
+        return deliveries
+    for request in requests[:MAX_REQUESTS_PER_POLL]:
         if not isinstance(request, dict):
             continue
         request_type = request.get("type")
@@ -334,8 +371,17 @@ class TabState:
 class Companion:
     """Decides which tabs to look at and when; one call to tick() = one polling round."""
 
-    def __init__(self, bridge, bundle_js: str, use_cache: bool = True, db_path: Path | None = None, clock=time.monotonic):
+    def __init__(
+        self,
+        bridge,
+        bundle_js: str,
+        use_cache: bool = True,
+        db_path: Path | None = None,
+        clock=time.monotonic,
+        should_stop=None,
+    ):
         self.bridge = bridge
+        self.should_stop = should_stop
         self.bundle_js = bundle_js
         self.use_cache = use_cache
         self.db_path = db_path
@@ -391,6 +437,8 @@ class Companion:
         if sweep_due:
             self.next_sweep = now + SWEEP_SECONDS
         for key, tab in list(self.tabs.items()):
+            if self.should_stop is not None and self.should_stop():
+                return INTERVAL_IDLE
             if sweep_due or tab.hot_until > now:
                 error_interval = self._poll_tab(key, tab)
                 if error_interval is not None:
@@ -403,6 +451,10 @@ class Companion:
                 return INTERVAL_HOT
         return INTERVAL_IDLE
 
+    @staticmethod
+    def _tab_gone(answer: dict) -> bool:
+        return answer.get("kind") == "tab_changed" or answer.get("number") in TAB_GONE_ERROR_NUMBERS
+
     def _run_js(self, key: tuple[int, int], tab: TabState, code: str) -> dict:
         return self.bridge.request({"op": "js", "window": key[0], "tab": key[1], "url": tab.url, "code": code})
 
@@ -411,7 +463,7 @@ class Companion:
         self.stats["polls"] += 1
         answer = self._run_js(key, tab, POLL_JS)
         if not answer.get("ok"):
-            if answer.get("kind") == "tab_changed":
+            if self._tab_gone(answer):
                 # Tabs moved; the next list call sees the new layout.
                 del self.tabs[key]
                 return None
@@ -424,10 +476,12 @@ class Companion:
         if result == "NEEDS_INJECT":
             inject_answer = self._run_js(key, tab, self.bundle_js)
             if not inject_answer.get("ok"):
-                if inject_answer.get("kind") == "tab_changed":
+                if self._tab_gone(inject_answer):
                     del self.tabs[key]
                     return None
                 return self._report_error(inject_answer)
+            if not inject_answer.get("running", True):
+                return INTERVAL_SAFARI_CLOSED
             self.stats["injected"] += 1
             logger.info("Injected into tab %s:%s (%s): %s", key[0], key[1], tab.url, inject_answer.get("result"))
             tab.hot_until = now + HOT_SECONDS
@@ -446,17 +500,24 @@ class Companion:
         if not isinstance(payload, dict):
             return None
 
-        requests = payload.get("requests") or []
-        events = payload.get("events") or []
+        requests = payload.get("requests")
+        events = payload.get("events")
+        if not isinstance(requests, list):
+            requests = []
+        if not isinstance(events, list):
+            events = []
         finished = False
-        for event in events:
+        for event in events[:MAX_EVENTS_PER_POLL]:
             if not isinstance(event, dict):
                 continue
             status = event.get("status")
             segments = event.get("segments") if isinstance(event.get("segments"), list) else []
+            # Only log values we validated, so page data cannot forge log lines.
+            video_id = event.get("videoId") if is_valid_video_id(event.get("videoId")) else "-"
+            status_text = status if status in FINAL_STATUSES or status == "loading" else "other"
             logger.info(
-                "Tab %s:%s video %s: %s (method=%s, segments=%s)",
-                key[0], key[1], event.get("videoId"), status, event.get("method"), json.dumps(segments),
+                "Tab %s:%s video %s: %s (segments=%s)",
+                key[0], key[1], video_id, status_text, json.dumps(segments[:20])[:1000],
             )
             finished = status in FINAL_STATUSES
 
@@ -464,10 +525,12 @@ class Companion:
             deliveries = handle_tab_requests(requests, use_cache=self.use_cache, db_path=self.db_path)
             deliver_answer = self._run_js(key, tab, encode_delivery_js(deliveries))
             if not deliver_answer.get("ok"):
-                if deliver_answer.get("kind") == "tab_changed":
+                if self._tab_gone(deliver_answer):
                     del self.tabs[key]
                     return None
                 return self._report_error(deliver_answer)
+            if not deliver_answer.get("running", True):
+                return INTERVAL_SAFARI_CLOSED
             self.stats["delivered"] += len(deliveries)
             for delivery in deliveries:
                 response = delivery["response"]
@@ -646,7 +709,11 @@ def main(argv: list[str] | None = None) -> int:
     log_path = setup_logging(args.log_dir, also_console=not args.daemon)
     args.data_dir.mkdir(parents=True, exist_ok=True)
     db_path = args.data_dir / "cache.sqlite3"
-    companion = Companion(SafariBridge(), build_safari_bundle(), use_cache=not args.no_cache, db_path=db_path)
+    stop_event = threading.Event()
+    bridge = SafariBridge(should_stop=stop_event.is_set)
+    companion = Companion(
+        bridge, build_safari_bundle(), use_cache=not args.no_cache, db_path=db_path, should_stop=stop_event.is_set
+    )
 
     if args.once:
         try:
@@ -655,19 +722,24 @@ def main(argv: list[str] | None = None) -> int:
             companion.bridge.close()
         return 0
 
-    lock_file = acquire_single_instance_lock(args.data_dir)
-    if lock_file is None:
-        # Exit code 0: launchd's KeepAlive(SuccessfulExit=false) then does not restart us.
-        logger.warning("Another Sponsor Skip Safari companion is already running; exiting.")
-        return 0
-
-    stop_event = threading.Event()
-
     def request_stop(_signum, _frame) -> None:
         stop_event.set()
 
     signal.signal(signal.SIGINT, request_stop)
     signal.signal(signal.SIGTERM, request_stop)
+
+    lock_file = acquire_single_instance_lock(args.data_dir)
+    if lock_file is None and not args.daemon:
+        logger.warning("Another Sponsor Skip Safari companion is already running; exiting.")
+        return 0
+    if lock_file is None:
+        # Under launchd we wait instead of exiting: an exit would leave the agent
+        # stopped until the next login after the other copy ends.
+        logger.warning("Another companion is running; waiting until it stops.")
+        while lock_file is None and not stop_event.wait(LOCK_RETRY_SECONDS):
+            lock_file = acquire_single_instance_lock(args.data_dir)
+        if lock_file is None:
+            return 0
 
     logger.info("Sponsor Skip Safari companion started (pid %s, log %s, cache %s)", os.getpid(), log_path, db_path)
     try:

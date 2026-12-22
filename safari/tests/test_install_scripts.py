@@ -232,21 +232,15 @@ def test_install_fails_clearly_when_manifest_file_missing(fake_source, sandbox):
 
 
 def test_install_real_selfcheck(sandbox):
-    """Runs the real installer with the real `--check --no-safari` self-check.
+    """Runs the real installer with the real MANIFEST and `--check --no-safari`.
 
-    Skipped while the companion does not support the flag yet (or the real
-    MANIFEST still lists files that do not exist).
+    Must fail (not skip) when a payload file is missing or the check breaks.
     """
     env = dict(sandbox["env"])
     del env["SPONSOR_SKIP_SELFCHECK_CMD"]
 
     result = run_script(SAFARI_DIR / "install.sh", env)
 
-    if result.returncode != 0:
-        not_ready_markers = ["unrecognized arguments", "file listed in MANIFEST is missing"]
-        for marker in not_ready_markers:
-            if marker in result.stderr:
-                pytest.skip(f"real self-check not ready yet ({marker}): {result.stderr.strip()[-300:]}")
     assert_success(result)
     assert sandbox["plist_path"].is_file()
 
@@ -329,3 +323,44 @@ def test_build_release_zip_contents_and_exec_bits(fake_source, sandbox, tmp_path
     assert uninstall_mode & stat.S_IXUSR
     assert "./safari/install.sh" in readme_text
     assert "JavaScript von Apple-Events erlauben" in readme_text
+
+
+def read_manifest_paths() -> list:
+    paths = []
+    for raw_line in (SAFARI_DIR / "MANIFEST").read_text(encoding="utf-8").splitlines():
+        line = raw_line.split("#", 1)[0].strip()
+        if line:
+            paths.append(line)
+    return paths
+
+
+def test_manifest_files_exist_and_cover_detector_imports():
+    import ast
+
+    repo_root = SAFARI_DIR.parent
+    manifest_paths = read_manifest_paths()
+    for relative_path in manifest_paths:
+        assert (repo_root / relative_path).is_file(), relative_path
+
+    # Follow the backend imports of the detector and the companion; every local
+    # module they need must be shipped, or the installed copy cannot start.
+    to_visit = ["backend/json_store_detector.py", "backend/cache.py"]
+    seen = set()
+    while to_visit:
+        relative_path = to_visit.pop()
+        if relative_path in seen:
+            continue
+        seen.add(relative_path)
+        assert relative_path in manifest_paths, relative_path + " is imported but missing from MANIFEST"
+        tree = ast.parse((repo_root / relative_path).read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            names = []
+            if isinstance(node, ast.Import):
+                for alias in node.names:
+                    names.append(alias.name)
+            elif isinstance(node, ast.ImportFrom) and node.module:
+                names.append(node.module)
+            for name in names:
+                candidate = "backend/" + name.split(".")[0] + ".py"
+                if (repo_root / candidate).is_file():
+                    to_visit.append(candidate)

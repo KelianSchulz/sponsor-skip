@@ -95,7 +95,7 @@ Then switch off **Develop → "Allow JavaScript from Apple Events"** again.
 Step by step:
 
 1. **Poll tab URLs.** Every ~3 s the daemon asks Safari for the URLs of all open tabs (a single Apple Event). If Safari is not running, it does nothing and **never launches Safari**.
-2. **Check changed YouTube tabs.** Only `www.youtube.com/watch` tabs whose URL changed since the last poll get a small JavaScript check.
+2. **Check changed YouTube tabs.** Only `https://www.youtube.com/` tabs (any page, so later in-app navigation to a video works) whose URL changed since the last poll get a small JavaScript check.
 3. **Inject once.** If the bundle (`page_bridge.js` + `transcript.js` + `content.js` + `content.css` wrapped by `bridge_shim.js`) is not yet present, it is injected exactly once per page. The global flag `window.__SPONSOR_SKIP_SAFARI__` prevents double injection.
 4. **Detection round trip.** The in-page code loads the captions itself (same-origin, `credentials: "omit"`) and the shim puts a detection request (transcript snippets + chapters) into a queue. The daemon picks it up, checks the SQLite cache, runs `backend/json_store_detector.py` on a miss, and delivers the `{start, end}` segments back into the page.
 5. **Button.** `content.js` shows exactly the same **"Skip sponsor · XX s"** button as in Chrome.
@@ -115,6 +115,12 @@ Step by step:
 
 ---
 
+## Upgrading from the v1.0 companion (PR #64)
+
+The first Safari version was started with `python3 tools/safari_companion.py --install-autostart`. That file no longer exists, so after `git pull` its LaunchAgent would fail and be restarted by launchd every 10 s. Run **`./safari/install.sh`** (replaces it, same label) or **`./safari/uninstall.sh`** (removes it, including the old `~/Library/Logs/SponsorSkip-Safari.log`) once after pulling.
+
+---
+
 ## CPU and polling budget
 
 | Activity | How often | Cost |
@@ -129,7 +135,7 @@ Step by step:
 
 Measured on the author's Mac (Dec 2026): daemon + bridge together used **0.43 % CPU** over 60 s with two YouTube tabs open (sweeps included). Safari's own work for the `do JavaScript` calls is not included in that number.
 
-This polling is also why the button may appear ~1–3 s later than in Chrome.
+This polling is also why the button may appear ~1–3 s later than in Chrome after opening or switching a video, and up to ~15 s after a full page reload (same URL, so only the sweep notices it).
 
 ---
 
@@ -170,7 +176,7 @@ From the repository root: `python3 safari/sponsor_skip_safari.py <flags>`.
 | `--once` | Run a single poll/inject/detect cycle over the open Safari tabs and exit. |
 | `--print-bundle` | Print the JavaScript bundle that would be injected into YouTube tabs and exit (for inspection). |
 | `--daemon` | Run as the background service (what the LaunchAgent starts): logs to the log directory instead of the terminal. |
-| `--data-dir <path>` | Directory for the SQLite cache (default: `~/Library/Application Support/sponsor-skip-safari`). |
+| `--data-dir <path>` | Directory for the SQLite cache and the single-instance lock file `companion.lock` (default: `~/Library/Application Support/sponsor-skip-safari`). |
 | `--log-dir <path>` | Directory for `safari.log` (default: `~/Library/Logs/sponsor-skip`). |
 | `--no-cache` | Do not read or write the SQLite cache for this run. |
 
@@ -216,7 +222,7 @@ Symptom: *"Not authorized to send Apple events to Safari"* („Keine Berechtigun
 ### No button on a video
 
 - The video needs captions; Shorts and livestreams are skipped, and the button only appears when the model is confident.
-- Wait a few seconds (polling delay), or reload the tab once.
+- Wait a few seconds (polling delay). After a full page reload it can take up to ~15 s until the next sweep re-injects the script.
 - Check `safari.log` for the video ID: was the bundle injected, did a detection request arrive, how many segments were found?
 - Run `python3 safari/sponsor_skip_safari.py --once` from the repository with a YouTube tab open to see one cycle in the terminal.
 
@@ -232,7 +238,7 @@ Look at `launchd.log` for a Python traceback. A common cause is a Python older t
 ./safari/build_release.sh
 ```
 
-Creates `sponsor-skip-safari-<VERSION>.zip` (currently `sponsor-skip-safari-1.1.0.zip`) containing a top-level folder `sponsor-skip-safari-<VERSION>/` with exactly the files listed in `safari/MANIFEST`. Users unzip it, `cd` into the folder and run `./safari/install.sh`. Run the tests first (see [`DEVELOPMENT.md`](DEVELOPMENT.md#setup-building-and-testing-locally)).
+Creates `sponsor-skip-safari-<VERSION>.zip` (currently `sponsor-skip-safari-1.1.0.zip`) containing a top-level folder `sponsor-skip-safari-<VERSION>/` with the files listed in `safari/MANIFEST` plus `LICENSE` and `README-SAFARI.txt`. Users unzip it, `cd` into the folder and run `./safari/install.sh`. Run the tests first (see [`DEVELOPMENT.md`](DEVELOPMENT.md#setup-building-and-testing-locally)).
 
 ---
 
@@ -240,10 +246,11 @@ Creates `sponsor-skip-safari-<VERSION>.zip` (currently `sponsor-skip-safari-1.1.
 
 - macOS + Safari desktop only (no Safari Web Extension, no iOS/iPadOS).
 - Requires the global "Allow JavaScript from Apple Events" setting (see warning at the top).
-- The button can appear ~1–3 s later than in Chrome because of polling.
-- Private windows only work if Safari allows Apple Events JavaScript there.
+- The button can appear ~1–3 s later than in Chrome because of polling (up to ~15 s after a full page reload).
+- Private windows were not tested.
+- After pausing or uninstalling, tabs that are already open keep the button until they are reloaded.
 - No popup or on/off toggle; pause with `launchctl bootout …` (above) or uninstall.
-- Only `www.youtube.com` watch pages; the tab must have loaded the page (background tabs work).
+- Only `www.youtube.com` pages; the tab must have loaded the page (background tabs work).
 - If YouTube changes its page structure, it breaks the same way the Chrome extension does.
 - Not signed or notarized: it is a script you run yourself.
 - Models are derived from SponsorBlock labels and licensed **CC BY-NC-SA 4.0** (non-commercial); code is [MIT](../LICENSE).

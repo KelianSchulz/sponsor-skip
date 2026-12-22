@@ -48,8 +48,15 @@ if [ "$(uname)" != "Darwin" ] && [ "${SPONSOR_SKIP_ALLOW_NON_DARWIN:-}" != "1" ]
 fi
 
 # --- 2. Find a Python >= 3.9 -------------------------------------------------
+# Prefer Apple's /usr/bin/python3: unlike Homebrew's Python it does not disappear
+# on "brew upgrade", which would break the venv and re-trigger the macOS
+# Automation prompt. Without the Command Line Tools /usr/bin/python3 is only a
+# stub that opens an install dialog, so we check "xcode-select -p" first.
 if [ -n "${SPONSOR_SKIP_PYTHON:-}" ]; then
     PYTHON_BIN="$SPONSOR_SKIP_PYTHON"
+elif [ -x /usr/bin/python3 ] && /usr/bin/xcode-select -p >/dev/null 2>&1 \
+    && /usr/bin/python3 -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' >/dev/null 2>&1; then
+    PYTHON_BIN="/usr/bin/python3"
 elif command -v python3 >/dev/null 2>&1; then
     PYTHON_BIN="$(command -v python3)"
 else
@@ -137,6 +144,13 @@ if [ "$selfcheck_status" -ne 0 ]; then
     fail "Self-check failed (exit code $selfcheck_status). LaunchAgent was NOT installed."
 fi
 
+# Stop a running old version before swapping files, so it never runs a mix of
+# old and new files. "gui/<uid>" is the launchd domain of the logged-in user's
+# GUI session; agents there may send AppleEvents to Safari. Failing here just
+# means the agent was not loaded.
+DOMAIN="gui/$(id -u)"
+"$LAUNCHCTL" bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+
 # Swap the new payload in.
 rm -rf "$APP_DIR"
 mv "$STAGING_DIR" "$APP_DIR"
@@ -191,12 +205,7 @@ fi
 mv "$PLIST_TMP" "$PLIST_PATH"
 
 # --- 9. (Re)load the agent -----------------------------------------------------
-# "gui/<uid>" is the launchd domain of the logged-in user's GUI session; agents
-# there may send AppleEvents to Safari.
-DOMAIN="gui/$(id -u)"
-
-# Stop the old instance first; failing here just means it was not loaded.
-"$LAUNCHCTL" bootout "$DOMAIN/$LABEL" >/dev/null 2>&1 || true
+# (The old instance was already stopped above, before the files were swapped.)
 
 # Right after bootout, launchd sometimes still tears the old job down and
 # bootstrap fails with "Input/output error". A short retry covers that.
