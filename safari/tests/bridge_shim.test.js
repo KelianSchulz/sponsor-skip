@@ -6,7 +6,7 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const ROOT_DIR = path.resolve(__dirname, "..", "..");
-const COMPANION_SCRIPT = path.join(ROOT_DIR, "tools", "safari_companion.py");
+const COMPANION_SCRIPT = path.join(ROOT_DIR, "safari", "sponsor_skip_safari.py");
 const VIDEO_ID = "Wtg_dseSNeU";
 
 const SAMPLE_SRV3_XML = [
@@ -663,7 +663,7 @@ test("Safari bundle falls back to nonce-aware <style> tag when adoptedStyleSheet
 });
 
 test("Safari bridge removes timed-out requests from pendingRequests and caps queue size", () => {
-  const shimTemplate = fs.readFileSync(path.join(ROOT_DIR, "tools", "safari_bridge_shim.js"), "utf8");
+  const shimTemplate = fs.readFileSync(path.join(ROOT_DIR, "safari", "bridge_shim.js"), "utf8");
   const harnessJs = shimTemplate
     .replace("/*__SAFARI_SHIM_CSS_JSON__*/", JSON.stringify(""))
     .replace("/*__SAFARI_SHIM_TRANSCRIPT_JS__*/", "")

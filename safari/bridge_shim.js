@@ -1,5 +1,5 @@
 // Safari AppleScript injection template for Sponsor Skip.
-// tools/safari_companion.py substitutes the 4 marker comments below with the
+// safari/sponsor_skip_safari.py substitutes the 4 marker comments below with the
 // JSON-encoded stylesheet and the unmodified Chrome extension scripts so the
 // exact same detection/UI code runs inside Safari's YouTube tab.
 (function () {

@@ -28,21 +28,63 @@ Sponsor Skip reads a YouTube video's captions in your browser to find paid spons
 4. Click **Load unpacked** and select the `dist/store/` folder (or the unzipped release folder).
 5. Open any YouTube video with captions—no server, account, or configuration is required.
 
-### macOS / Safari (no browser extension)
+## Safari (macOS)
 
-Run Sponsor Skip directly in Safari on macOS with zero Xcode, zero $99 Apple Developer Account, and zero `pip`/`npm` installs (uses macOS's built-in Python 3 stdlib + AppleEvents):
+Sponsor Skip also runs in **Safari on macOS** (v1.1.0) — without a Safari extension, Xcode, or an Apple Developer account. A small background program (plain Python standard library, nothing installed via `pip`) injects the **same, unmodified** button code into your YouTube tabs and runs the **same** local models as the Chrome extension (`ml-v9` for English, `ml-de-v8` for German, `keyword-v8` for other languages). Like the Chrome extension, it never sends anything to a developer server; all YouTube requests happen inside the YouTube page itself.
 
-1. Clone the repository:
-   ```bash
-   git clone https://github.com/KelianSchulz/sponsor-skip.git && cd sponsor-skip
-   ```
-2. Enable Safari's one-time Develop setting (**Safari → Settings (`⌘,`) → Advanced → "Show features for web developers"**, then **Develop → "Allow JavaScript from Apple Events"** / German: **Entwickler → „JavaScript von Apple-Events erlauben“**).
-3. Start the Safari companion:
-   ```bash
-   python3 tools/safari_companion.py
-   ```
+### Install (3 commands)
 
-See [`docs/SAFARI.md`](docs/SAFARI.md) for diagnostics (`--check`), optional login autostart (`launchd`), architecture details, and troubleshooting.
+Requirements: macOS with Safari and Python ≥ 3.9 (the built-in `/usr/bin/python3` from the Command Line Tools works). No `sudo` needed.
+
+```bash
+git clone https://github.com/KelianSchulz/sponsor-skip.git
+cd sponsor-skip
+./safari/install.sh
+```
+
+*Alternatively, download `sponsor-skip-safari-1.1.0.zip` from [Release v1.1.0](https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.1.0), unzip it, `cd sponsor-skip-safari-1.1.0`, and run `./safari/install.sh`.*
+
+The installer copies the program to `~/Library/Application Support/sponsor-skip-safari/`, runs a self-check, and registers a LaunchAgent so the companion starts automatically at login (and restarts if it crashes). It never launches Safari by itself—it only becomes active while Safari is running.
+
+### Required Safari settings (one-time)
+
+1. **Show the Develop menu.** Open **Safari → Settings…** (German: „Einstellungen…“, shortcut `⌘,`) and click the **Advanced** tab („Erweitert“, the gear icon on the far right of the toolbar).
+   *What you see:* a settings window with a row of icons at the top; the Advanced page lists several checkboxes. At the very bottom, tick **"Show features for web developers"** („Funktionen für Web-Entwickler anzeigen“). A new **Develop** menu („Entwickler“) now appears in the menu bar between "Bookmarks" and "Window".
+2. **Allow JavaScript from Apple Events.** Open the **Develop** menu („Entwickler“) and click **"Allow JavaScript from Apple Events"** („JavaScript von Apple-Events erlauben“).
+   *What you see:* a dialog explaining that this allows other apps to run JavaScript in Safari; confirm with your macOS password or Touch ID. Afterwards the menu item shows a checkmark.
+3. **Allow the companion to control Safari.** The first time the companion talks to Safari, macOS shows a prompt like *"“python3” wants access to control “Safari”. Allowing control will provide access to documents and data in “Safari”, and to perform actions within that app."* with the buttons **Don't Allow** / **Allow** („Nicht erlauben“ / „Erlauben“). Click **Allow**.
+   *If you clicked "Don't Allow":* open **System Settings → Privacy & Security → Automation** („Systemeinstellungen → Datenschutz & Sicherheit → Automation“), expand the entry for `python3` and switch on the **Safari** toggle.
+
+Then open any YouTube video with captions in Safari—the familiar **"Skip sponsor · XX s"** button appears in the player while a sponsor read is playing.
+
+> [!WARNING]
+> **„JavaScript von Apple-Events erlauben“ / "Allow JavaScript from Apple Events" is a global Safari setting.** While it is on, *every* program that you have granted Automation permission for Safari can run JavaScript in *any* open Safari tab—including pages where you are logged in, such as online banking or email.
+> - Only grant Automation access to Safari to apps you trust.
+> - Review the list regularly under **System Settings → Privacy & Security → Automation** („Datenschutz & Sicherheit → Automation“).
+> - After uninstalling Sponsor Skip, **turn the setting off again** (Develop → "Allow JavaScript from Apple Events" → remove the checkmark).
+
+### Uninstall
+
+```bash
+./safari/uninstall.sh
+# or, if you no longer have the repository:
+~/Library/Application\ Support/sponsor-skip-safari/app/safari/uninstall.sh
+```
+
+This stops the background agent and deletes its LaunchAgent file, the install folder (including the local cache), and the log folder—nothing is left behind. Remember to switch off "Allow JavaScript from Apple Events" afterwards (see warning above).
+
+### Known limits (Safari)
+
+- **macOS + Safari desktop only:** no Safari Web Extension, no iPhone/iPad.
+- **Requires the global developer setting** described above.
+- **Slightly delayed button:** the companion checks Safari every few seconds, so the button can appear ~1–3 s later than in Chrome.
+- **No popup or on/off toggle:** to pause it, run `launchctl bootout gui/$(id -u)/io.github.kelianschulz.sponsor-skip.safari` (it starts again at the next login), or uninstall.
+- **Only `www.youtube.com`** pages that Safari has actually loaded (background tabs work; private windows were not tested).
+- **After pausing or uninstalling**, tabs that are already open keep the button until they are reloaded.
+- **Same YouTube dependency as Chrome:** if YouTube changes its page structure, the Safari version breaks the same way the extension does.
+- **Not signed or notarized:** it is a script you run yourself—read it before installing if you like.
+
+Architecture, CLI flags, logs and troubleshooting: [`docs/SAFARI.md`](docs/SAFARI.md).
 
 ## 100% local & private
 

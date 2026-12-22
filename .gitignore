@@ -260,3 +260,6 @@ backend/data/browser_train_en_candidates.json
 
 # Local Chrome Web Store upload checklist, dashboard form answers, and screenshots
 store/
+
+# Safari companion payload list (overrides the Python-template MANIFEST rule above)
+!safari/MANIFEST

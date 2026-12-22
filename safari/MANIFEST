@@ -1,0 +1,24 @@
+# Repo-relative files that make up the Safari companion payload.
+# Used by install.sh (copies into the install folder) and build_release.sh (ZIP).
+safari/sponsor_skip_safari.py
+safari/safari_bridge.jxa.js
+safari/bridge_shim.js
+safari/install.sh
+safari/uninstall.sh
+safari/MANIFEST
+safari/VERSION
+backend/json_store_detector.py
+backend/cache.py
+backend/anchor_boundaries.py
+backend/caption_text.py
+backend/chapter_detector.py
+backend/extra_features.py
+backend/hmm_decoder.py
+backend/keyword_detector.py
+backend/segment_merging.py
+extension/content.css
+extension/content.js
+extension/transcript.js
+extension/page_bridge.js
+extension/models/ml-v9.json
+extension/models/ml-de-v8.json
