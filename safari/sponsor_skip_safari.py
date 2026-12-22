@@ -129,6 +129,23 @@ def build_safari_bundle(root_dir: Path = ROOT_DIR) -> str:
     return assembled
 
 
+WATCH_VIDEO_ID_PATTERN = re.compile(r"[?&]v=([A-Za-z0-9_-]{11})")
+
+
+def describe_url_for_log(url: str) -> str:
+    """Short, privacy-friendly description of a tab URL for the log file.
+
+    Full URLs can contain search queries (/results?search_query=...) or playlist
+    ids, so we only log the video id of watch pages and the bare path otherwise.
+    """
+    match = WATCH_VIDEO_ID_PATTERN.search(url)
+    if url.startswith("https://www.youtube.com/watch") and match is not None:
+        return "video " + match.group(1)
+    path = url[len("https://www.youtube.com"):] if url.startswith("https://www.youtube.com") else ""
+    path = path.split("?", 1)[0].split("#", 1)[0]
+    return "page " + (path[:60] or "/")
+
+
 def is_youtube_url(url: object) -> bool:
     # Same match pattern as the Chrome manifest ("https://www.youtube.com/*").
     return isinstance(url, str) and url.startswith("https://www.youtube.com/")
@@ -483,7 +500,10 @@ class Companion:
             if not inject_answer.get("running", True):
                 return INTERVAL_SAFARI_CLOSED
             self.stats["injected"] += 1
-            logger.info("Injected into tab %s:%s (%s): %s", key[0], key[1], tab.url, inject_answer.get("result"))
+            logger.info(
+                "Injected into tab %s:%s (%s): %s",
+                key[0], key[1], describe_url_for_log(tab.url), inject_answer.get("result"),
+            )
             tab.hot_until = now + HOT_SECONDS
             return None
         if result == "LOADING":

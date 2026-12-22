@@ -1,22 +1,52 @@
-# Sponsor Skip — Development, Architecture & Evaluation (v9 / v1.0.0)
+# Sponsor Skip — Development, Architecture & Evaluation
 
-Technical documentation for developers and reviewers. For installation and everyday usage, see [README.md](../README.md) or the [project website](https://kelianschulz.github.io/sponsor-skip/).
+Technical documentation for developers and reviewers. Current versions: **Chrome extension v1.0.0** (Chrome Web Store, models `ml-v9` / `ml-de-v8`) and **Safari for macOS v1.1.1** (background program). For installation and everyday use, see [README.md](../README.md) or the [project website](https://kelianschulz.github.io/sponsor-skip/).
 
 ## Contents
 
-- [Store architecture (100% in-browser)](#store-architecture-100-in-browser)
+- [Repository layout](#repository-layout)
+- [Chrome architecture (100% in-browser)](#chrome-architecture-100-in-browser)
+- [Safari architecture (background program)](#safari-architecture-background-program)
+- [Shared code between both variants](#shared-code-between-both-variants)
 - [Caption sources and Android InnerTube fallback](#caption-sources-and-android-innertube-fallback)
 - [Evolution from v1 to v9 (lessons learned)](#evolution-from-v1-to-v9-lessons-learned)
 - [Datasets and split hygiene](#datasets-and-split-hygiene)
 - [Final results (v9 on independent browser test sets)](#final-results-v9-on-independent-browser-test-sets)
 - [Why recall matters less than overshoot here](#why-recall-matters-less-than-overshoot-here)
-- [Setup, building, and testing locally](#setup-building-and-testing-locally)
+- [Tests](#tests)
+- [Build and release](#build-and-release)
 - [Known limitations (technical)](#known-limitations-technical)
 - [Data sources and licenses](#data-sources-and-licenses)
 
-## Store architecture (100% in-browser)
+## Repository layout
 
-The Store build (`npm run build:store` → `dist/store/` and `dist/sponsor-skip-store.zip`, **1.25 MB**, v1.0.0) runs completely inside Chrome without Python, without `localhost`, and without any external server:
+```text
+sponsor-skip/
+├── extension/            Chrome extension (Manifest V3, plain JS, no build step)
+│   ├── manifest.json       v1.0.0; the Store build strips host_permissions
+│   ├── page_bridge.js      MAIN world: caption sources, chapters, duration   (shared with Safari)
+│   ├── transcript.js       track selection + caption parsers                 (shared with Safari)
+│   ├── content.js/.css     "Skip sponsor · XX s" button, SPA navigation       (shared with Safari)
+│   ├── background.js       service worker: loads models, detection, cache   (Chrome only)
+│   ├── detector.js         JS detector: ml-v9, ml-de-v8, keyword-v8, HMM    (Chrome only)
+│   ├── popup.*             toolbar popup                                     (Chrome only)
+│   ├── models/             ml-v9.json, ml-de-v8.json                          (shared with Safari)
+│   └── tests/              Node tests (parsers, detector, Python <-> JS parity)
+├── safari/               Safari for macOS (background program, not an extension)
+│   ├── sponsor_skip_safari.py  daemon: polls Safari, injects, detects, delivers (stdlib only)
+│   ├── safari_bridge.jxa.js    one long-running osascript (JXA) process for Apple Events
+│   ├── bridge_shim.js          in-page wrapper around the unmodified extension files
+│   ├── install.sh / uninstall.sh / build_release.sh
+│   ├── MANIFEST, VERSION       payload file list, Safari version (1.1.1)
+│   └── tests/                  pytest + Node tests
+├── backend/              Python: training, evaluation, reference detectors, json_store_detector.py
+├── tools/                build_extension.js (Store ZIP), browser_test.js, collect_live_set.js
+└── docs/                 website (index.html), privacy-policy.html, SAFARI.md, this file, results chart
+```
+
+## Chrome architecture (100% in-browser)
+
+The Store build (`npm run build:store` → `dist/store/` and `dist/sponsor-skip-store.zip`, ~1.25 MB, v1.0.0) runs completely inside Chrome, without Python, `localhost`, or any external server:
 
 ```mermaid
 flowchart LR
@@ -24,41 +54,48 @@ flowchart LR
     CS -->|"transcript"| SW["background.js (Service Worker)"]
     SW --> C{"chrome.storage.local<br/>cache (<= 200 videos)"}
     C -->|hit| SW
-    C -->|miss| D["detector.js (3.74 MB total)<br/>en: ml-v9.json (2.14 MB, HMM)<br/>de: ml-de-v8.json (1.59 MB, HMM)<br/>other: keyword-v8"]
+    C -->|miss| D["detector.js<br/>en: ml-v9.json (HMM)<br/>de: ml-de-v8.json (HMM)<br/>other: keyword-v8"]
     D --> C
 ```
 
-- **Minimal permissions**: `storage` and `activeTab` only, with content scripts scoped to `https://www.youtube.com/*` (`USE_LOCAL_BACKEND = false`, zero `host_permissions` in the Store package).
-- **In-browser models (`3.74 MB` uncompressed total, well under 10 MB)**:
-  - **English (`en`) → `ml-v9`** (`extension/models/ml-v9.json`, **2.14 MB**, 70,808 features): two-stage compact refitted word/bigram TF-IDF + 8 bounded extra features (video position, gated `prox_after_intro` that turns off after a CTA cluster or hand-back transition phrase, `prox_before_cta`, `between_intro_and_cta`, sponsor chapter flag) + **2-state HMM Viterbi decoder** learned on English browser captions + structural safeguards (**11.0 s** post-CTA end cap, **4.5 s** speech-pause/`[Music]` cut for video-start `< 30 s` ads) + direct YouTube sponsor chapter boundaries.
-  - **German (`de`) → `ml-de-v8`** (`extension/models/ml-de-v8.json`, **1.59 MB**, 51,348 features): compact refitted TF-IDF trained on 134 browser-format German videos across 59 channels + **2-state HMM Viterbi decoder** + direct YouTube sponsor chapter boundaries.
-  - **Other languages → `keyword-v8`**: role-aware regex anchors (Intro / CTA / Weak) matched across adjacent caption lines + direct sponsor chapter boundaries.
-- **Exact Python ↔ JS parity**: because both models are refitted on 100% of their exported vocabulary with 5/6-decimal rounded IDF and classifier weights (no post-hoc pruning), Python (`backend/store_detector.py`) and JavaScript (`extension/detector.js`) compute identical L2 norms, probabilities, Viterbi paths, and segment boundaries (**104/104 exact segment matches** across all live browser datasets, continuously enforced by `extension/tests/detector.test.js`).
-- **Popup & local cache (`extension/popup.html`, `extension/background.js`)**: on/off toggle, detected timestamps and active detector badge for the current tab, data-source attributions, and a 200-video LRU cache in `chrome.storage.local` (storing only `{method, language, segments: [{start, end}], cachedAt}`—never raw transcripts).
+- **Minimal permissions**: `storage` and `activeTab` only, content scripts scoped to `https://www.youtube.com/*`. The Store build sets `USE_LOCAL_BACKEND = false` and has no `host_permissions`.
+- **Models** (`extension/models/`, ~3.7 MB uncompressed):
+  - **English → `ml-v9`** (`ml-v9.json`, 70,808 features): two-stage compact refitted word/bigram TF-IDF + 8 bounded extra features (video position, gated `prox_after_intro`, `prox_before_cta`, `between_intro_and_cta`, sponsor chapter flag) + **2-state HMM Viterbi decoder** learned on English browser captions + structural safeguards (11.0 s post-CTA end cap, 4.5 s speech-pause/`[Music]` cut for sponsors starting before 30 s) + YouTube sponsor chapter boundaries.
+  - **German → `ml-de-v8`** (`ml-de-v8.json`, 51,348 features): compact refitted TF-IDF trained on 134 browser-format German videos across 59 channels + 2-state HMM Viterbi decoder + sponsor chapter boundaries.
+  - **Other languages → `keyword-v8`**: role-aware regex anchors (Intro / CTA / Weak) across adjacent caption lines + sponsor chapter boundaries.
+- **Popup & cache**: on/off toggle, detected timestamps, detector badge, attributions; 200-video LRU cache in `chrome.storage.local` storing only `{method, language, segments: [{start, end}], cachedAt}`, never raw transcripts.
 
-| Path | Responsibility |
-|---|---|
-| `extension/manifest.json` | Manifest V3 definition (`v1.0.0`); `tools/build_extension.js` strips `host_permissions` for Store |
-| `extension/page_bridge.js` | MAIN-world script: caption interception, `innertube_android` & `get_transcript` fallbacks, chapters & duration per `videoId` |
-| `extension/transcript.js` | Track selection (original spoken language / Auto-Dub guard) and `json3` / `srv3` / `srv1` / `get_transcript` parsers |
-| `extension/detector.js` | Full JS port of `ml-v9`, `ml-de-v8`, `keyword-v8`, HMM Viterbi, gated extra features, CTA/early guards, and chapter boundaries |
-| `extension/background.js` | Service worker: loads JSON models, runs local detection (or optional dev backend), caches in `chrome.storage.local` |
-| `extension/content.js`, `content.css` | Player button UI (`Skip sponsor · XX s`), SPA navigation tracking, Shorts/livestream guards |
-| `extension/popup.html`, `popup.js` | Extension popup: toggle, detected segment list, active detector badge, license attributions |
-| `tools/build_extension.js` | Packages `dist/store/` and `dist/sponsor-skip-store.zip` (`npm run build:store`) |
-| `safari/sponsor_skip_safari.py` | macOS Safari companion daemon (stdlib only): polls Safari tabs, injects the bundle, runs `json_store_detector.py`, SQLite cache; started by a LaunchAgent |
-| `safari/safari_bridge.jxa.js` | One long-running `osascript -l JavaScript` process that talks to Safari via Apple Events (JSON lines on stdin) |
-| `safari/bridge_shim.js` | In-page shim wrapping the unmodified `content.js`, `transcript.js`, `page_bridge.js`, `content.css` for Safari YouTube tabs |
-| `safari/install.sh`, `uninstall.sh`, `build_release.sh`, `MANIFEST`, `VERSION` | Per-user install/uninstall (no sudo), release ZIP build, payload file list, companion version (`1.1.0`) |
-| `tools/browser_test.js` | Headed Playwright Chromium end-to-end test (captions, local detection, button click, seek) |
-| `tools/collect_live_set.js` | Collects browser-format caption datasets + SponsorBlock categories + YouTube chapters (strict rate limits) |
-| `backend/json_store_detector.py` | Pure-stdlib Python JSON model detector (`ml-v9.json`, `ml-de-v8.json`, `keyword-v8`) with exact parity for stock macOS `/usr/bin/python3` |
-| `backend/store_detector.py`, `ml_detector.py`, `hmm_decoder.py`, `extra_features.py`, `anchor_boundaries.py`, `chapter_detector.py`, `keyword_detector.py` | Python reference detectors, feature extraction, HMM decoder, and structural boundary guards |
-| `backend/train_v8_models.py`, `train_v9_en_model.py`, `export_ml_json.py` | Model training and exact-parity JSON export |
-| `backend/check_splits.py` | Leakage guard: zero video overlap across all roles + zero channel overlap for `eval/live_test_en2` |
-| `backend/evaluate.py`, `evaluate_v9_final.py`, `plot_results.py` | Segment-level evaluation (P, R, F1, IoU ≥ 0.5 hits, overshoot percentiles, outside shares) and chart generation |
-| `docs/SAFARI.md` | Safari companion architecture, design decisions, polling budget, CLI reference, troubleshooting, and release build |
-| `docs/index.html`, `docs/privacy-policy.html` | Static GitHub Pages landing page (`https://kelianschulz.github.io/sponsor-skip/`) and privacy policy |
+## Safari architecture (background program)
+
+Safari has no Sponsor Skip extension. `safari/sponsor_skip_safari.py` runs as a per-user LaunchAgent and talks to Safari through Apple Events. Details, design decisions, CLI and troubleshooting: [`SAFARI.md`](SAFARI.md).
+
+```text
+LaunchAgent ──> sponsor_skip_safari.py (Python stdlib)
+                  │  JSON lines over stdin/stdout
+                  ▼
+                osascript -l JavaScript safari_bridge.jxa.js   (one long-running process)
+                  │  Apple Events: list tab URLs, "do JavaScript" in a tab
+                  ▼
+                Safari YouTube tab: bridge_shim.js + unmodified content.js / transcript.js / page_bridge.js
+                  │  captions fetched inside the page (same origin, youtube.com only)
+                  ▲  queued detection request ──> Python: json_store_detector.py ──> segments delivered back
+```
+
+- **Polling budget:** tab URLs every 3 s; a tab gets JavaScript checks every 1 s for 45 s after its URL changed; a 15 s sweep catches reloads; Safari closed → one `running()` check every 5 s, Safari is never launched. Measured: 0.43 % CPU for daemon + bridge with two YouTube tabs.
+- **One injection per page:** guarded by `window.__SPONSOR_SKIP_SAFARI__`; every `do JavaScript` first checks that the tab still shows the expected URL.
+- **No YouTube requests from Python:** the program has no network code; captions are fetched by the injected page code. `getSegments` is answered from the local cache only.
+- **Local data:** SQLite cache `~/Library/Application Support/sponsor-skip-safari/cache.sqlite3` (video ID, method, segments, language), logs in `~/Library/Logs/sponsor-skip/` (`safari.log` with video IDs and statuses, never full URLs; `launchd.log`).
+
+## Shared code between both variants
+
+| Shared piece | Chrome | Safari |
+|---|---|---|
+| `extension/content.js`, `content.css` (button, SPA navigation) | content script | injected unchanged via `safari/bridge_shim.js` |
+| `extension/transcript.js`, `page_bridge.js` (caption sources) | content script / MAIN world | injected unchanged via `safari/bridge_shim.js` |
+| `extension/models/ml-v9.json`, `ml-de-v8.json` | loaded by `detector.js` | loaded by `backend/json_store_detector.py` |
+| Detection logic | `extension/detector.js` | `backend/json_store_detector.py` (stdlib Python port) |
+
+`bridge_shim.js` gives the extension files a small `chrome` object (`runtime.sendMessage`, `storage.local`) that queues requests for the Python program instead of a service worker; `window.chrome` itself is never set. Both detectors are kept identical by parity tests: `extension/tests/detector.test.js` compares `detector.js` with the Python reference (`backend/store_detector.py`), and `backend/tests/test_json_store_detector.py` compares `json_store_detector.py` with the same reference.
 
 ## Caption sources and Android InnerTube fallback
 
@@ -66,7 +103,7 @@ Reading captions reliably inside a YouTube watch page without flipping the user'
 
 1. **Player `/api/timedtext` interception (`json3`)**: passively hooks YouTube's own `fetch`/`XHR` timedtext response whenever the player loads captions.
 2. **Same-origin InnerTube `ANDROID` client (`innertube_android`, `srv3`)**: when captions are off, while pre-roll ads occupy the shared `<video>` element, or when YouTube's web timedtext request (`c=WEB`, `pot=…`) returns HTTP 200 with **0 bytes** (which happened in every unauthenticated Chromium test session without a BotGuard PO token), `page_bridge.js` sends a same-origin `POST /youtubei/v1/player` with `context.client = { clientName: "ANDROID", clientVersion: "20.10.38" }` and `credentials: "omit"`, then fetches the returned caption track URL.
-3. **`/youtubei/v1/get_transcript` fallback**: last resort if the Android player call does not yield captions.
+3. **`/youtubei/v1/get_transcript` fallback**: last resort if the Android player call does not yield captions. This is the same request as YouTube's "Show transcript" panel and is sent with `credentials: "include"`, so the user's YouTube cookies go to youtube.com (and nowhere else). Sources 1 and 2 never send cookies of their own (`credentials: "omit"`).
 
 **Honest note on the Android imitation:** yes, the extension presents itself as YouTube's Android client in the `/youtubei/v1/player` request body (the same technique used by `youtube-transcript-api` and `yt-dlp`). Without it, unauthenticated browser sessions received 0-byte `c=WEB` timedtext bodies and 400 errors on `get_transcript`, leaving the extension with no captions at all. This was kept deliberately as a pragmatic decision, with two known trade-offs: YouTube may enforce PO tokens on the Android client at any time without warning, and impersonating another client carries YouTube ToS and Chrome Web Store review risk.
 
@@ -132,47 +169,59 @@ Early versions (v3–v4) optimized primarily for recall under the assumption tha
 
 That asymmetry drove the v9 design: gating `prox_after_intro` at CTAs and transition phrases, decoding both English and German with 2-state HMM Viterbi sequences, and adding structural post-CTA and pre-roll pause caps. On English `live_test_en2`, v9 deliberately trades ~6 percentage points of hit rate (`52.9% → 47.1%`) to bring `p90` overshoot down to `4.35 s`, cut false-alarm segments fivefold (`41.3% → 8.3%`, `0.0%` completely after the ad), and raise precision to `0.82` (`0.93` on German).
 
-## Setup, building, and testing locally
+## Tests
 
-Requirements: Node.js 20+ (for extension tests and Store packaging), Python 3 (tested with 3.15, for backend/training/evaluation; the Safari companion needs only Python >= 3.9 stdlib), Google Chrome (and Safari on macOS for the companion).
-
-**Build and test the extension**
-
-```bash
-npm install                               # Playwright devDependency for browser_test.js (optional for build)
-npm run build:store                       # outputs dist/store/ and dist/sponsor-skip-store.zip (1.25 MB, v1.0.0)
-npm run test:extension                    # Node tests (caption parsers, detector rules, Python <-> JS parity)
-npm run test:safari                       # Node tests for the Safari bridge shim (node --test safari/tests/)
-```
-
-**Safari companion (macOS)**
-
-```bash
-python3 safari/sponsor_skip_safari.py --check             # self-check: models, EN/DE detector, bundle build, Safari Apple Events
-python3 safari/sponsor_skip_safari.py --check --no-safari # same without touching Safari
-./safari/build_release.sh                                 # builds sponsor-skip-safari-<VERSION>.zip from safari/MANIFEST
-```
-
-See [`SAFARI.md`](SAFARI.md) for all flags and the architecture.
-
-**Python backend, tests, and offline evaluation**
-
-Committed models live in `backend/models/` (`ml-v9.joblib`, `ml-de-v8.joblib`) and `extension/models/` (`ml-v9.json`, `ml-de-v8.json`). Unused legacy models (`embed-v7.joblib`, `ml-v8.*`) have been removed.
+Requirements: Node.js 20+, Python 3 for the backend (project venv in `backend/.venv`), Python ≥ 3.9 standard library for the Safari program.
 
 ```bash
 cd backend
-python3 -m venv .venv
-.venv/bin/pip install -r requirements.txt
-.venv/bin/python -m pytest                # Python unit tests incl. ../safari/tests (pytest.ini testpaths), no network needed
-.venv/bin/python check_splits.py          # verifies zero video overlap + live_test_en2 channel isolation
-.venv/bin/python plot_results.py ../docs/results.json ../docs/results.png
+python3 -m venv .venv && .venv/bin/pip install -r requirements.txt   # once
+.venv/bin/python -m pytest                # backend tests + ../safari/tests (see pytest.ini testpaths); no network
+.venv/bin/python check_splits.py          # zero video overlap + live_test_en2 channel isolation
+cd ..
+npm run test:extension                    # Node: caption parsers, detector rules, Python <-> JS parity
+npm run test:safari                       # Node: Safari bridge shim (node --test safari/tests/)
 ```
 
-Optional live browser test against YouTube (uses Playwright Chromium, capped at 5 videos with ≥20 s pause and immediate abort on 429/Captcha):
+What the Safari tests cover: polling and injection logic with a fake bridge (one injection per page, SPA navigation, reloads, closed tabs, permission errors, page-data validation, log privacy), the real JXA bridge process protocol with a fake `osascript`, `--check` with Apple's `/usr/bin/python3` 3.9, and `install.sh` / `uninstall.sh` / `build_release.sh` in a temporary HOME with a fake `launchctl` (including "HOME is empty after uninstall").
+
+Optional live browser test against YouTube (Playwright Chromium, at most 5 videos, ≥ 20 s pause, stops on 429/Captcha):
 
 ```bash
 node tools/browser_test.js --extension dist/store --no-backend --pause 23 --videos Wtg_dseSNeU,KoJ0Pih0Ssc,4hn9dT5q-O8
 ```
+
+## Build and release
+
+**Chrome (Store package)**
+
+```bash
+npm run build:store     # dist/store/ + dist/sponsor-skip-store.zip
+```
+
+`tools/build_extension.js` copies `extension/` without `tests/`, strips `host_permissions` and sets `USE_LOCAL_BACKEND = false`. The ZIP is uploaded manually in the Chrome Web Store Developer Dashboard. Changes to the Safari variant or the docs do not change this package; check by comparing the SHA-256 of every file in `dist/store/` before and after.
+
+**Safari (GitHub release)**
+
+```bash
+./safari/build_release.sh   # dist/sponsor-skip-safari-<VERSION>.zip, VERSION from safari/VERSION
+```
+
+The ZIP contains a folder `sponsor-skip-safari-<VERSION>/` with every file listed in `safari/MANIFEST` at its repo-relative path, plus `LICENSE` and `README-SAFARI.txt`. Release steps:
+
+1. Bump `safari/VERSION`, update version mentions in `README.md`, `docs/index.html`, `docs/SAFARI.md`.
+2. Merge the PR (tests green), then tag the merge commit on `main`: `gh release create v<VERSION> dist/sponsor-skip-safari-<VERSION>.zip --target main`, built from exactly that commit.
+3. Mark older Safari releases as superseded; leave the Chrome release `v1.0.0` (Store ZIP) untouched.
+
+**Safari program for development**
+
+```bash
+python3 safari/sponsor_skip_safari.py --check             # models, EN/DE self-test, bundle, Safari connection
+python3 safari/sponsor_skip_safari.py --check --no-safari # without touching Safari
+python3 safari/sponsor_skip_safari.py                     # run in the foreground (logs to the terminal too)
+```
+
+Committed models live in `backend/models/` (`ml-v9.joblib`, `ml-de-v8.joblib`) and `extension/models/` (`ml-v9.json`, `ml-de-v8.json`).
 
 ## Known limitations (technical)
 
