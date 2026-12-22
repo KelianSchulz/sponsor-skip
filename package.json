@@ -5,7 +5,9 @@
   "description": "Sponsor Skip tooling and tests",
   "scripts": {
     "test:extension": "node --test extension/tests/",
-    "build:store": "node tools/build_extension.js"
+    "build:store": "node tools/build_extension.js",
+    "safari": "python3 tools/safari_companion.py",
+    "safari:check": "python3 tools/safari_companion.py --check"
   },
   "devDependencies": {
     "playwright": "^1.52.0"

@@ -28,6 +28,22 @@ Sponsor Skip reads a YouTube video's captions in your browser to find paid spons
 4. Click **Load unpacked** and select the `dist/store/` folder (or the unzipped release folder).
 5. Open any YouTube video with captions—no server, account, or configuration is required.
 
+### macOS / Safari (no browser extension)
+
+Run Sponsor Skip directly in Safari on macOS with zero Xcode, zero $99 Apple Developer Account, and zero `pip`/`npm` installs (uses macOS's built-in Python 3 stdlib + AppleEvents):
+
+1. Clone the repository:
+   ```bash
+   git clone https://github.com/KelianSchulz/sponsor-skip.git && cd sponsor-skip
+   ```
+2. Enable Safari's one-time Develop setting (**Safari → Settings (`⌘,`) → Advanced → "Show features for web developers"**, then **Develop → "Allow JavaScript from Apple Events"** / German: **Entwickler → „JavaScript von Apple-Events erlauben“**).
+3. Start the Safari companion:
+   ```bash
+   python3 tools/safari_companion.py
+   ```
+
+See [`docs/SAFARI.md`](docs/SAFARI.md) for diagnostics (`--check`), optional login autostart (`launchd`), architecture details, and troubleshooting.
+
 ## 100% local & private
 
 - **Everything runs locally in Chrome:** Caption parsing, sponsor detection, and caching happen directly inside your browser.
