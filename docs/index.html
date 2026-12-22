@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#09090B" />
   <meta
     name="description"
-    content="Sponsor Skip is a 100% local, privacy-first Chrome extension that detects YouTube sponsor segments directly from captions using on-device ML — even on brand-new uploads."
+    content="Sponsor Skip detects YouTube sponsor segments directly from captions with on-device ML and shows a one-click Skip button. Chrome extension in the Chrome Web Store, plus a background program for Safari on macOS."
   />
   <meta property="og:title" content="Sponsor Skip — Local Sponsor Detection for YouTube" />
   <meta
@@ -2127,6 +2127,114 @@
       }
     }
 
+    /* Two install paths (Chrome Web Store / Safari background program) */
+    .install-paths {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 24px;
+    }
+
+    .path-card {
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      min-width: 0;
+      padding: 22px;
+      background: var(--bg-inset);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-md);
+    }
+
+    .path-card h4 {
+      margin: 0;
+      font-size: 1.125rem;
+      color: var(--text-primary);
+    }
+
+    .path-card p {
+      margin: 0;
+      color: var(--text-secondary);
+      line-height: 1.6;
+    }
+
+    .path-kicker {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .path-flag {
+      display: inline-flex;
+      align-items: center;
+      padding: 3px 10px;
+      border-radius: var(--radius-pill);
+      border: 1px solid var(--accent-red-border);
+      background: var(--accent-red-soft);
+      color: var(--text-primary);
+      font-size: 0.78125rem;
+      font-weight: 600;
+    }
+
+    .path-cta {
+      align-self: flex-start;
+    }
+
+    .path-steps {
+      margin: 0;
+      padding-left: 20px;
+      color: var(--text-secondary);
+      line-height: 1.6;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+
+    .path-steps li {
+      min-width: 0;
+    }
+
+    .path-cmd {
+      margin-top: 8px;
+    }
+
+    .path-note {
+      font-size: 0.875rem;
+      overflow-wrap: anywhere;
+    }
+
+    .notice-warning {
+      padding: 14px 16px;
+      border-radius: var(--radius-sm);
+      border: 1px solid rgba(245, 158, 11, 0.45);
+      background: rgba(245, 158, 11, 0.10);
+      color: var(--text-primary);
+      font-size: 0.9rem;
+      line-height: 1.6;
+    }
+
+    .notice-warning strong {
+      color: #FBBF24;
+    }
+
+    @media (max-width: 1024px) {
+      .install-paths {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 680px) {
+      .path-card {
+        padding: 16px;
+      }
+
+      .path-cta {
+        align-self: stretch;
+        justify-content: center;
+      }
+    }
+
     @media (prefers-reduced-motion: reduce) {
       *,
       *::before,
@@ -2156,7 +2264,7 @@
           class="nav-brand-icon"
         />
         <span class="nav-brand-name">Sponsor Skip</span>
-        <span class="version-pill">v1.0.0</span>
+        <span class="version-pill">Chrome &middot; Safari</span>
       </a>
 
       <div class="header-right">
@@ -2182,16 +2290,14 @@
 
         <a
           class="btn-compact"
-          href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
-          target="_blank"
-          rel="noopener noreferrer"
+          href="#install"
         >
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
             <polyline points="7 10 12 15 17 10" />
             <line x1="12" y1="15" x2="12" y2="3" />
           </svg>
-          <span>Download <span class="btn-compact-label">v1.0.0</span></span>
+          <span>Install <span class="btn-compact-label">free</span></span>
         </a>
 
         <button
@@ -2243,47 +2349,42 @@
           </h1>
 
           <p class="hero-subline">
-            Sponsor Skip analyzes video captions directly inside your browser and surfaces a subtle
-            &ldquo;Skip sponsor&rdquo; button in the player &mdash; zero external servers, zero tracking,
-            and zero waiting for community timestamps.
+            Sponsor Skip analyzes video captions on your own device and surfaces a subtle
+            &ldquo;Skip sponsor&rdquo; button in the player &mdash; no developer servers, no tracking,
+            and no waiting for community timestamps. For Chrome and for Safari on macOS.
           </p>
 
           <div class="hero-actions">
             <a
               class="btn-primary"
-              href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+              href="https://chromewebstore.google.com/detail/sponsor-skip/fkfjglhdnkcpiolllnfmccglbhalhfnm"
               target="_blank"
               rel="noopener noreferrer"
             >
               <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
+                <line x1="12" y1="5" x2="12" y2="19" />
+                <line x1="5" y1="12" x2="19" y2="12" />
               </svg>
-              <span>Download v1.0.0 for Chrome</span>
+              <span>Add to Chrome</span>
             </a>
 
-            <a
-              class="btn-secondary"
-              href="https://github.com/KelianSchulz/sponsor-skip"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                <path d="M12 0.5C5.65 0.5 0.5 5.65 0.5 12c0 5.08 3.29 9.39 7.86 10.91 0.58 0.11 0.79-0.25 0.79-0.56 0-0.28-0.01-1.02-0.02-2-3.2 0.7-3.88-1.54-3.88-1.54-0.52-1.33-1.28-1.68-1.28-1.68-1.05-0.72 0.08-0.7 0.08-0.7 1.16 0.08 1.77 1.19 1.77 1.19 1.03 1.77 2.7 1.26 3.36 0.96 0.1-0.75 0.4-1.26 0.73-1.55-2.55-0.29-5.24-1.28-5.24-5.68 0-1.25 0.45-2.28 1.18-3.08-0.12-0.29-0.51-1.46 0.11-3.04 0 0 0.97-0.31 3.17 1.18 0.92-0.26 1.9-0.38 2.88-0.39 0.98 0.01 1.96 0.13 2.88 0.39 2.2-1.49 3.16-1.18 3.16-1.18 0.63 1.58 0.23 2.75 0.12 3.04 0.74 0.8 1.18 1.83 1.18 3.08 0 4.41-2.69 5.39-5.25 5.67 0.41 0.36 0.78 1.06 0.78 2.14 0 1.55-0.01 2.79-0.01 3.17 0 0.31 0.21 0.67 0.8 0.56C20.22 21.39 23.5 17.08 23.5 12 23.5 5.65 18.35 0.5 12 0.5Z" />
+            <a class="btn-secondary" href="#install-safari">
+              <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="12" cy="12" r="10" />
+                <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
               </svg>
-              <span>View on GitHub</span>
+              <span>Safari for macOS</span>
             </a>
           </div>
 
           <p class="hero-meta">
-            <span>Manifest V3</span>
+            <span>Chrome Web Store</span>
             <span aria-hidden="true">&middot;</span>
-            <span>0 KB Server-Requests</span>
+            <span>Safari: background program, not an extension</span>
             <span aria-hidden="true">&middot;</span>
             <span>MIT Code</span>
             <span aria-hidden="true">&middot;</span>
-            <a class="hero-meta-link" href="#install">3-step unpack install &darr;</a>
+            <a class="hero-meta-link" href="#install">How to install &darr;</a>
           </p>
         </div>
 
@@ -2398,7 +2499,7 @@
           <div class="section-eyebrow">Core Features</div>
           <h2 class="section-title">Engineered for privacy, speed, and zero-day uploads.</h2>
           <p class="section-subtitle">
-            Every stage of detection runs inside your browser tab with bundled models &mdash; no remote lookups,
+            Every stage of detection runs on your device with bundled models &mdash; no remote lookups,
             no community delay, and no jarring auto-skips.
           </p>
         </div>
@@ -2513,15 +2614,15 @@
               </div>
               <h3 class="card-title">100% local &amp; zero tracking.</h3>
               <p class="card-body">
-                Caption parsing, ML inference, and a 200-video timestamp cache stay completely inside Chrome.
-                Raw transcripts are never saved and nothing leaves your browser.
+                Caption parsing, ML inference, and the timestamp cache stay on your device &mdash; inside Chrome,
+                or in the background program on your Mac for Safari. Raw transcripts are never saved.
               </p>
             </div>
 
             <div class="metric-stack">
               <div class="metric-row">
-                <span class="metric-val">0 External Servers</span>
-                <span class="metric-desc">0 KB requests</span>
+                <span class="metric-val">0 Developer Servers</span>
+                <span class="metric-desc">Only youtube.com</span>
               </div>
               <div class="metric-row">
                 <span class="metric-val">0 Accounts</span>
@@ -2608,7 +2709,7 @@
           <div class="section-eyebrow">How It Works &amp; Install</div>
           <h2 class="section-title">From captions to one-click skip &mdash; installed in 30 seconds.</h2>
           <p class="section-subtitle">
-            Everything runs inside Chrome&rsquo;s Manifest V3 service worker with no local Python backend or account setup required.
+            In Chrome everything runs inside the extension. In Safari a small background program on your Mac does the detection. Neither talks to a developer server or needs an account.
           </p>
         </div>
 
@@ -2625,7 +2726,7 @@
             <span class="pipeline-step-num" aria-hidden="true">02</span>
             <h3>Classify on-device</h3>
             <p>
-              The extension runs bundled TF-IDF + 2-state HMM sequence decoding (<span class="mono">ml-v9</span> / <span class="mono">ml-de-v8</span>) with <span class="mono">0 KB</span> of external server requests.
+              Bundled TF-IDF + 2-state HMM models (<span class="mono">ml-v9</span> English, <span class="mono">ml-de-v8</span> German, keyword rules for other languages) run on your device &mdash; nothing is sent to a developer server.
             </p>
           </div>
           <div class="pipeline-card">
@@ -2637,139 +2738,125 @@
           </div>
         </div>
 
-        <!-- 3-Step Chrome Quick Install -->
+        <!-- Two install paths: Chrome Web Store and Safari background program -->
         <div class="install-block" id="install">
           <div class="install-header">
             <div>
-              <span class="version-pill">GitHub Release v1.0.0 &middot; Standalone Chrome Package (~1.25 MB)</span>
-              <h3>Quick Install for Google Chrome</h3>
+              <span class="version-pill">Free &middot; Open source</span>
+              <h3>Choose your browser</h3>
               <p>
-                Sponsor Skip is distributed directly via GitHub Releases while open-source. Load the standalone build in three quick steps &mdash; no build tools required.
+                Chrome gets a regular extension from the Chrome Web Store. Safari works differently: there is
+                <strong>no Safari extension</strong> &mdash; a small background program on your Mac adds the button instead.
               </p>
             </div>
-            <a
-              class="btn-primary"
-              href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>Get Release v1.0.0</span>
-              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M7 17L17 7" />
-                <path d="M7 7h10v10" />
-              </svg>
-            </a>
           </div>
 
-          <ol class="install-steps">
-            <li class="install-step">
-              <div>
-                <div class="step-badge-row">
-                  <span class="step-number-large">01</span>
-                  <span class="step-tag">Download &amp; Unzip</span>
-                </div>
-                <h4>Download Release v1.0.0</h4>
-                <p>
-                  Download the standalone Chrome extension ZIP from GitHub Releases and extract it to a permanent folder on your computer.
-                </p>
+          <div class="install-paths">
+            <!-- Path 1: Chrome -->
+            <article class="path-card" id="install-chrome">
+              <div class="path-kicker">
+                <span class="version-pill">Chrome extension &middot; v1.0.0</span>
               </div>
+              <h4>Google Chrome</h4>
+              <p>
+                Install Sponsor Skip from the Chrome Web Store with one click. Updates arrive automatically.
+              </p>
               <a
-                class="step-action-link"
-                href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+                class="btn-primary path-cta"
+                href="https://chromewebstore.google.com/detail/sponsor-skip/fkfjglhdnkcpiolllnfmccglbhalhfnm"
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <span>Open GitHub Release v1.0.0</span>
-                <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6" />
-                  <polyline points="15 3 21 3 21 9" />
-                  <line x1="10" y1="14" x2="21" y2="3" />
+                <span>Add to Chrome</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 17L17 7" />
+                  <path d="M7 7h10v10" />
                 </svg>
               </a>
-            </li>
+              <ol class="path-steps">
+                <li>Click <strong>Add to Chrome</strong> on the Chrome Web Store page.</li>
+                <li>Open any YouTube video with captions.</li>
+                <li>Click the toolbar icon to switch it on/off or see the detected segments.</li>
+              </ol>
+              <p class="path-note">
+                Manual install instead: download
+                <a class="inline-link" href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Release v1.0.0</a>,
+                unzip it, then in <span class="mono">chrome://extensions</span> turn on Developer mode and click &ldquo;Load unpacked&rdquo;.
+              </p>
+            </article>
 
-            <li class="install-step">
-              <div>
-                <div class="step-badge-row">
-                  <span class="step-number-large">02</span>
-                  <span class="step-tag">Chrome Extensions</span>
-                </div>
-                <h4>Enable Developer Mode</h4>
-                <p>
-                  Open <span class="mono">chrome://extensions</span> in Google Chrome and switch on <strong>Developer mode</strong> in the top-right corner.
-                </p>
+            <!-- Path 2: Safari -->
+            <article class="path-card" id="install-safari">
+              <div class="path-kicker">
+                <span class="version-pill">Safari on macOS &middot; v1.1.1</span>
+                <span class="path-flag">Not an extension &mdash; a background program</span>
               </div>
-              <div style="display:flex; flex-direction:column; gap:8px;">
-                <div class="copy-box">
-                  <code class="copy-code">chrome://extensions</code>
-                  <button
-                    type="button"
-                    class="copy-btn"
-                    id="copy-extensions-url"
-                    data-copy-text="chrome://extensions"
-                  >
-                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                      <rect x="9" y="9" width="13" height="13" rx="2" ry="2" />
-                      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
-                    </svg>
-                    <span>Copy URL</span>
-                  </button>
-                </div>
-                <div class="devmode-hint" aria-hidden="true">
-                  <span>Developer mode</span>
-                  <span class="devmode-switch">ON &bull; Top right</span>
-                </div>
-                <span class="sr-only" id="copy-live-status" aria-live="polite"></span>
-              </div>
-            </li>
+              <h4>Safari for macOS</h4>
+              <p>
+                A small Python program (standard library only) runs in the background on your Mac, starts at login,
+                and shows the same button inside Safari&rsquo;s YouTube player via Apple Events. It uses the same detection
+                models as the Chrome extension.
+              </p>
+              <a
+                class="btn-primary path-cta"
+                href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.1.1"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <span>Download v1.1.1 for Safari</span>
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M7 17L17 7" />
+                  <path d="M7 7h10v10" />
+                </svg>
+              </a>
+              <ol class="path-steps">
+                <li>Download <span class="mono">sponsor-skip-safari-1.1.1.zip</span> from the release and unzip it.</li>
+                <li>
+                  In Terminal, run the installer (no <span class="mono">sudo</span>):
+                  <div class="source-cmd-wrap path-cmd">
+                    <code>cd ~/Downloads/sponsor-skip-safari-1.1.1 &amp;&amp; ./safari/install.sh</code>
+                    <button
+                      type="button"
+                      class="copy-btn"
+                      id="copy-safari-cmd"
+                      data-copy-text="cd ~/Downloads/sponsor-skip-safari-1.1.1 &amp;&amp; ./safari/install.sh"
+                    >
+                      <span>Copy</span>
+                    </button>
+                  </div>
+                </li>
+                <li>
+                  In Safari: <strong>Settings &rarr; Advanced &rarr; &ldquo;Show features for web developers&rdquo;</strong>,
+                  then menu <strong>Develop &rarr; &ldquo;Allow JavaScript from Apple Events&rdquo;</strong>.
+                </li>
+                <li>If macOS asks whether Python may control Safari, click <strong>Allow</strong>.</li>
+              </ol>
 
-            <li class="install-step">
-              <div>
-                <div class="step-badge-row">
-                  <span class="step-number-large">03</span>
-                  <span class="step-tag">Ready to Watch</span>
-                </div>
-                <h4>Click &ldquo;Load unpacked&rdquo;</h4>
-                <p>
-                  Click <strong>Load unpacked</strong>, select the unzipped folder, and open any YouTube video with captions. No accounts, API keys, or settings required.
-                </p>
+              <div class="notice-warning" role="note">
+                <strong>Security note:</strong> &ldquo;Allow JavaScript from Apple Events&rdquo; is a global Safari setting.
+                While it is on, <em>every</em> app you have given Automation permission for Safari can run JavaScript in
+                <em>any</em> open tab &mdash; including logged-in pages like email or banking. Only grant Automation access to apps
+                you trust, and turn the setting off again if you uninstall Sponsor Skip.
               </div>
-              <div class="devmode-hint">
-                <span>Status</span>
-                <span class="devmode-switch">Active on youtube.com</span>
-              </div>
-            </li>
-          </ol>
+
+              <p class="path-note">
+                Uninstall: <span class="mono">~/Library/Application\ Support/sponsor-skip-safari/app/safari/uninstall.sh</span>
+                &middot; <a class="inline-link" href="https://github.com/KelianSchulz/sponsor-skip#safari-macos" target="_blank" rel="noopener noreferrer">Full Safari guide &amp; limits &rarr;</a>
+              </p>
+            </article>
+          </div>
 
           <div class="source-build-strip">
             <div class="source-build-label">
-              <strong>Prefer building from source?</strong> Requires Node.js 20+ &mdash; outputs <span class="mono">dist/store/</span>.
+              <strong>Prefer building from source?</strong> Chrome: <span class="mono">npm run build:store</span> (Node.js 20+) &middot; Safari: <span class="mono">./safari/install.sh</span> from a clone.
             </div>
             <div class="source-cmd-wrap">
-              <code>git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; cd sponsor-skip &amp;&amp; npm run build:store</code>
+              <code>git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; cd sponsor-skip</code>
               <button
                 type="button"
                 class="copy-btn"
                 id="copy-build-cmd"
-                data-copy-text="git clone https://github.com/KelianSchulz/sponsor-skip.git && cd sponsor-skip && npm run build:store"
-              >
-                <span>Copy</span>
-              </button>
-            </div>
-          </div>
-
-          <div class="source-build-strip">
-            <div class="source-build-label">
-              <strong>Using Safari on macOS?</strong> No extension or Xcode &mdash; a small background companion using built-in <span class="mono">python3</span> (requires Safari&rsquo;s &ldquo;Allow JavaScript from Apple Events&rdquo;; read the security note).
-              <a class="inline-link" href="https://github.com/KelianSchulz/sponsor-skip#safari-macos" target="_blank" rel="noopener noreferrer">Setup guide &rarr;</a>
-            </div>
-            <div class="source-cmd-wrap">
-              <code>./safari/install.sh</code>
-              <button
-                type="button"
-                class="copy-btn"
-                id="copy-safari-cmd"
-                data-copy-text="git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; cd sponsor-skip &amp;&amp; ./safari/install.sh"
+                data-copy-text="git clone https://github.com/KelianSchulz/sponsor-skip.git &amp;&amp; cd sponsor-skip"
               >
                 <span>Copy</span>
               </button>
@@ -2788,7 +2875,7 @@
           <div class="section-eyebrow">Transparency &amp; Open Source</div>
           <h2 class="section-title">Auditable code, strict privacy, and clear model attribution.</h2>
           <p class="section-subtitle">
-            Sponsor Skip is built as a transparent, non-commercial open-source project with minimal Chrome permissions and documented training sources.
+            Sponsor Skip is built as a transparent, non-commercial open-source project with minimal permissions and documented training sources.
           </p>
         </div>
 
@@ -2800,16 +2887,16 @@
                 <span class="status-dot" aria-hidden="true"></span>
                 <span>Privacy &amp; Permissions</span>
               </div>
-              <h3>Strictly on-device browser execution</h3>
+              <h3>Strictly on-device execution</h3>
               <ul class="trust-list">
                 <li>
-                  <strong>Minimal Manifest V3 permissions:</strong> Uses only <code>storage</code> and <code>activeTab</code>, with content scripts scoped strictly to <code>https://www.youtube.com/*</code>.
+                  <strong>Minimal Chrome permissions:</strong> The extension uses only <code>storage</code> and <code>activeTab</code>, with content scripts scoped strictly to <code>https://www.youtube.com/*</code>.
                 </li>
                 <li>
-                  <strong>Zero data transmission:</strong> No developer servers, no third-party APIs, no cookies, no telemetry, and no browsing history collection.
+                  <strong>No data to developers:</strong> No developer servers, no third-party APIs, no telemetry, and no browsing history collection. The only network requests go to youtube.com, from inside the YouTube page.
                 </li>
                 <li>
-                  <strong>Lightweight local cache:</strong> Only your on/off toggle and detected <code>{start, end}</code> timestamps for up to 200 recent videos are stored in <code>chrome.storage.local</code>. Raw transcripts are never written to disk.
+                  <strong>Lightweight local cache:</strong> Chrome stores only your on/off toggle and detected <code>{start, end}</code> timestamps for up to 200 recent videos in <code>chrome.storage.local</code>. The Safari program keeps a similar cache and a log file on your Mac. Raw transcripts are never written to disk.
                 </li>
               </ul>
             </div>
@@ -2870,31 +2957,26 @@
     <!-- =================================================================
          6. FINAL CTA BANNER
          ================================================================= -->
-    <section class="cta-banner-section" aria-label="Download Sponsor Skip">
+    <section class="cta-banner-section" aria-label="Install Sponsor Skip">
       <div class="container">
         <div class="cta-banner">
           <div>
-            <h2>Skip sponsors without leaving your browser.</h2>
+            <h2>Skip sponsors in Chrome or Safari.</h2>
             <p>
-              Free, open-source, and 100% local on-device detection for English and German YouTube videos.
+              Free, open-source, on-device detection for English and German YouTube videos.
             </p>
           </div>
           <div class="cta-banner-actions">
             <a
               class="btn-primary"
-              href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0"
+              href="https://chromewebstore.google.com/detail/sponsor-skip/fkfjglhdnkcpiolllnfmccglbhalhfnm"
               target="_blank"
               rel="noopener noreferrer"
             >
-              <span>Download v1.0.0 for Chrome</span>
+              <span>Add to Chrome</span>
             </a>
-            <a
-              class="btn-secondary"
-              href="https://github.com/KelianSchulz/sponsor-skip"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <span>View on GitHub</span>
+            <a class="btn-secondary" href="#install-safari">
+              <span>Safari for macOS</span>
             </a>
           </div>
         </div>
@@ -2911,12 +2993,13 @@
         <div class="footer-brand">
           <img src="./assets/icon128.png" alt="Sponsor Skip icon" width="24" height="24" />
           <span class="footer-brand-title">Sponsor Skip</span>
-          <span class="version-pill">v1.0.0</span>
+          <span class="version-pill">Chrome v1.0.0 &middot; Safari v1.1.1</span>
         </div>
 
         <nav class="footer-nav" aria-label="Footer links">
           <a href="https://github.com/KelianSchulz/sponsor-skip" target="_blank" rel="noopener noreferrer">GitHub Repository</a>
-          <a href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.0.0" target="_blank" rel="noopener noreferrer">Release v1.0.0</a>
+          <a href="https://chromewebstore.google.com/detail/sponsor-skip/fkfjglhdnkcpiolllnfmccglbhalhfnm" target="_blank" rel="noopener noreferrer">Chrome Web Store</a>
+          <a href="https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.1.1" target="_blank" rel="noopener noreferrer">Safari Release v1.1.1</a>
           <a href="https://github.com/KelianSchulz/sponsor-skip/releases" target="_blank" rel="noopener noreferrer">All Releases</a>
           <a href="./privacy-policy.html">Privacy Policy</a>
           <a href="https://github.com/KelianSchulz/sponsor-skip/blob/main/LICENSE" target="_blank" rel="noopener noreferrer">MIT License</a>

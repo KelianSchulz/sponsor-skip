@@ -60,6 +60,10 @@ cat > "$STAGE_DIR/README-SAFARI.txt" <<EOF
 Sponsor Skip for Safari (macOS) - version $VERSION
 ==================================================
 
+This is NOT a Safari extension. It is a small background program (Python
+standard library only) that starts at login and adds the "Skip sponsor"
+button to YouTube in Safari via Apple Events.
+
 Install (3 steps, in Terminal):
   1. unzip $RELEASE_NAME.zip
   2. cd $RELEASE_NAME
@@ -67,6 +71,7 @@ Install (3 steps, in Terminal):
 
 Needs Python 3.9+ (python3). Installs only for your user, no admin password.
 Then in Safari enable once:
+  Settings > Advanced > "Show features for web developers", then
   Develop > "Allow JavaScript from Apple Events"
   (Deutsch: Entwickler > "JavaScript von Apple-Events erlauben")
 If macOS asks whether python may control Safari, click "Allow" / "Erlauben".

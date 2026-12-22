@@ -566,3 +566,11 @@ def test_stop_request_ends_round_and_bridge_wait_early(tmp_path):
         assert time_module.monotonic() - started < 3
     finally:
         hanging.close()
+
+
+def test_log_never_contains_full_urls_or_search_queries():
+    describe = companion_module.describe_url_for_log
+    assert describe("https://www.youtube.com/watch?v=Wtg_dseSNeU&t=26s&list=PLsecret") == "video Wtg_dseSNeU"
+    assert describe("https://www.youtube.com/results?search_query=private+thing") == "page /results"
+    assert describe("https://www.youtube.com/") == "page /"
+    assert describe("https://www.youtube.com/@channel/videos#x") == "page /@channel/videos"

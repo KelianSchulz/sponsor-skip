@@ -13,31 +13,69 @@
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
       line-height: 1.6;
       color: #0f172a;
+      background: #ffffff;
+      overflow-wrap: anywhere;
     }
-    h1, h2 { color: #0f172a; }
+    h1, h2, h3 { color: #0f172a; }
     code { background: #f1f5f9; padding: 2px 5px; border-radius: 4px; }
     .meta { color: #64748b; font-size: 0.9rem; }
+    .note { border-left: 4px solid #f59e0b; background: #fffbeb; padding: 10px 14px; }
   </style>
 </head>
 <body>
   <h1>Privacy Policy — Sponsor Skip</h1>
-  <p class="meta">Last updated: 2026-12-21 (v1.0.0)</p>
+  <p class="meta">Last updated: 2026-12-22 · Chrome extension v1.0.0 · Safari for macOS v1.1.1</p>
 
   <h2>Summary</h2>
-  <p><strong>Sponsor Skip does not collect, store, transmit, or sell any personal data or browsing data.</strong> All sponsor detection runs 100% locally inside your Chrome browser.</p>
-
-  <h2>What the extension accesses and why</h2>
+  <p><strong>Sponsor Skip does not collect, transmit, or sell any personal data.</strong> Sponsor detection runs entirely on your device. Nothing is sent to the developer or to any third party. The only network requests go to YouTube itself, from inside the YouTube page you are watching.</p>
+  <p>Sponsor Skip comes in two variants, described separately below:</p>
   <ul>
-    <li><strong>YouTube watch pages (<code>https://www.youtube.com/*</code> content scripts):</strong> Sponsor Skip reads the captions and chapter markers of the YouTube video you are currently watching—either from the YouTube player's own caption response or via a same-origin YouTube player/caption request without cookies (<code>credentials: "omit"</code>) when captions are turned off—solely in memory inside your browser to detect sponsor timestamps and show the "Skip sponsor" button in the player.</li>
-    <li><strong>Local browser storage (<code>storage</code> / <code>chrome.storage.local</code>):</strong> Sponsor Skip stores only your on/off preference (<code>enabled</code>) and a local cache of detected <code>{start, end}</code> timestamps, language code, and detector name for up to 200 recent videos on your device so reloads do not re-analyze the same video. Raw transcripts are never saved to storage.</li>
-    <li><strong>Active tab URL (<code>activeTab</code>):</strong> Used only when you click the extension icon to open the popup, so the popup can display the detected sponsor segments for the currently open YouTube video.</li>
+    <li><strong>Chrome extension</strong> (Chrome Web Store, v1.0.0).</li>
+    <li><strong>Safari for macOS</strong> (v1.1.1): <em>not</em> a browser extension, but a small background program on your Mac that adds the same button to YouTube in Safari.</li>
   </ul>
+
+  <h2>How captions are read (both variants)</h2>
+  <p>To find sponsor reads, Sponsor Skip needs the captions and chapter markers of the video you are watching. The code that does this runs inside the YouTube page and only talks to <code>www.youtube.com</code> (same origin). It tries these sources in order:</p>
+  <ol>
+    <li><strong>The player&rsquo;s own captions:</strong> the caption data the YouTube player loads anyway. Sponsor Skip only reads that response; the request is made by YouTube&rsquo;s player as usual.</li>
+    <li><strong>YouTube&rsquo;s player and caption endpoints without cookies:</strong> if that is not available (for example when captions are switched off), Sponsor Skip asks YouTube for the caption track itself, with <code>credentials: "omit"</code>, so no cookies are sent.</li>
+    <li><strong>Last fallback, the transcript endpoint with cookies:</strong> only if both of the above fail, Sponsor Skip makes the same request as YouTube&rsquo;s &ldquo;Show transcript&rdquo; panel (<code>/youtubei/v1/get_transcript</code>) with <code>credentials: "include"</code>. Your YouTube cookies are then sent <strong>to YouTube only</strong>, exactly as when you open the transcript panel yourself. Sponsor Skip never reads, stores, or forwards your cookies.</li>
+  </ol>
+  <p>Captions are processed in memory only. Raw transcripts are never written to disk.</p>
+
+  <h2>Chrome extension</h2>
+  <h3>What the extension accesses and why</h3>
+  <ul>
+    <li><strong>YouTube pages (<code>https://www.youtube.com/*</code> content scripts):</strong> to read captions and chapter markers as described above and to show the &ldquo;Skip sponsor&rdquo; button in the player.</li>
+    <li><strong>Local browser storage (<code>storage</code> / <code>chrome.storage.local</code>):</strong> your on/off preference (<code>enabled</code>) and a cache of detected <code>{start, end}</code> timestamps, language code, and detector name for up to 200 recent videos (keyed by video ID), so reloads do not re-analyze the same video.</li>
+    <li><strong>Active tab (<code>activeTab</code>):</strong> only when you click the toolbar icon, so the popup can show the detected segments for the current video.</li>
+  </ul>
+  <h3>How to delete it</h3>
+  <p>Remove the extension in <code>chrome://extensions</code>; Chrome deletes its local storage with it.</p>
+
+  <h2>Safari for macOS (background program)</h2>
+  <p>The Safari variant is a Python program that runs under your user account (started at login by a macOS LaunchAgent). It talks to Safari via Apple Events to add the button to YouTube tabs. It makes <strong>no network requests of its own</strong>; caption requests happen inside the YouTube page as described above. Detection runs locally in the program.</p>
+  <h3>What is stored on your Mac</h3>
+  <ul>
+    <li><strong>Cache</strong> <code>~/Library/Application Support/sponsor-skip-safari/cache.sqlite3</code>: for each analyzed video its video ID, detected <code>{start, end}</code> timestamps, detector name, language code, and the time of analysis. Unlike the Chrome extension, this cache has no size limit; each entry is a few hundred bytes.</li>
+    <li><strong>Logs</strong> <code>~/Library/Logs/sponsor-skip/</code>:
+      <ul>
+        <li><code>safari.log</code> (rotated, at most 3 × 1 MB): timestamps, Safari window and tab numbers, <strong>YouTube video IDs</strong> of videos you open in Safari, the detection status and detected timestamps, and error messages. It does <strong>not</strong> contain full URLs, search queries, captions, or cookies. Because it lists video IDs with times, it is effectively a local history of the YouTube videos you watched in Safari.</li>
+        <li><code>launchd.log</code>: technical error output of the program (for example crash messages).</li>
+      </ul>
+    </li>
+    <li><strong>Program files</strong>: <code>~/Library/Application Support/sponsor-skip-safari/</code> (program, private Python environment, lock file) and the LaunchAgent <code>~/Library/LaunchAgents/io.github.kelianschulz.sponsor-skip.safari.plist</code>.</li>
+  </ul>
+  <p>None of this leaves your Mac.</p>
+  <h3>How to delete it</h3>
+  <p>Run <code>~/Library/Application\ Support/sponsor-skip-safari/app/safari/uninstall.sh</code>. It stops the program and deletes the LaunchAgent, the program folder including the cache, and the log folder. To clear only the history, delete <code>cache.sqlite3</code> and the <code>~/Library/Logs/sponsor-skip/</code> folder, then log out and back in (or restart the Mac); the program starts again with empty files.</p>
+  <p class="note"><strong>Security note:</strong> the Safari variant needs Safari&rsquo;s setting &ldquo;Allow JavaScript from Apple Events&rdquo; (&bdquo;JavaScript von Apple-Events erlauben&ldquo;). This is a global setting: while it is on, every app that you have granted Automation permission for Safari can run JavaScript in any open Safari tab. Only grant Automation access to apps you trust, and turn the setting off again after uninstalling.</p>
 
   <h2>What Sponsor Skip does NOT do</h2>
   <ul>
-    <li><strong>No external or developer servers:</strong> The Store version makes zero network requests to any developer backend or third-party service. All models (<code>ml-v9.json</code>, <code>ml-de-v8.json</code>) are bundled inside the extension.</li>
-    <li><strong>No tracking or analytics:</strong> No cookies, no telemetry, no crash reporting, no fingerprinting.</li>
-    <li><strong>No data sharing:</strong> No video IDs, transcripts, or browsing history ever leave your browser, and no data is sold, transferred, or shared with third parties.</li>
+    <li><strong>No developer servers or third parties:</strong> no requests to any developer backend or third-party service. The models (<code>ml-v9.json</code>, <code>ml-de-v8.json</code>) are bundled.</li>
+    <li><strong>No tracking or analytics:</strong> no telemetry, no crash reporting, no fingerprinting. Sponsor Skip sets no cookies of its own.</li>
+    <li><strong>No data sharing:</strong> video IDs, captions, and history stay on your device and are never sold, transferred, or shared.</li>
   </ul>
 
   <h2>Contact &amp; Source Code</h2>

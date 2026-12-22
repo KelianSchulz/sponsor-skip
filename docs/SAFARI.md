@@ -1,4 +1,4 @@
-# Sponsor Skip for Safari (macOS) — v1.1.0
+# Sponsor Skip for Safari (macOS) — v1.1.1
 
 Sponsor Skip runs in **Safari on macOS** without a Safari Web Extension, without Xcode, and without an Apple Developer account. A small background program (the *companion*) talks to Safari via Apple Events, injects the **unmodified** Chrome extension UI code into YouTube tabs, and runs the **same exported JSON models** as the Chrome extension in plain Python.
 
@@ -31,7 +31,7 @@ cd sponsor-skip
 ./safari/install.sh          # no sudo; needs Python >= 3.9 (macOS /usr/bin/python3 works)
 ```
 
-Or download `sponsor-skip-safari-1.1.0.zip` from [Release v1.1.0](https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.1.0), unzip, `cd sponsor-skip-safari-1.1.0`, `./safari/install.sh`.
+Or download `sponsor-skip-safari-1.1.1.zip` from [Release v1.1.1](https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.1.1), unzip, `cd sponsor-skip-safari-1.1.1`, `./safari/install.sh`.
 
 `install.sh` does the following:
 
@@ -55,7 +55,7 @@ Then switch off **Develop → "Allow JavaScript from Apple Events"** again.
 | Installed program | `~/Library/Application Support/sponsor-skip-safari/app/` |
 | Python venv (stdlib only) | `~/Library/Application Support/sponsor-skip-safari/venv/` |
 | Segment cache (SQLite) | `~/Library/Application Support/sponsor-skip-safari/cache.sqlite3` |
-| Logs | `~/Library/Logs/sponsor-skip/safari.log` (companion), `~/Library/Logs/sponsor-skip/launchd.log` (stdout/stderr captured by launchd) |
+| Logs | `~/Library/Logs/sponsor-skip/safari.log` (companion; rotated, max 3 × 1 MB; contains timestamps, tab numbers, **video IDs**, detection status and segments, errors; never full URLs, search queries, captions or cookies), `~/Library/Logs/sponsor-skip/launchd.log` (stdout/stderr captured by launchd) |
 | LaunchAgent | `~/Library/LaunchAgents/io.github.kelianschulz.sponsor-skip.safari.plist` (label `io.github.kelianschulz.sponsor-skip.safari`) |
 
 ---
@@ -97,7 +97,7 @@ Step by step:
 1. **Poll tab URLs.** Every ~3 s the daemon asks Safari for the URLs of all open tabs (a single Apple Event). If Safari is not running, it does nothing and **never launches Safari**.
 2. **Check changed YouTube tabs.** Only `https://www.youtube.com/` tabs (any page, so later in-app navigation to a video works) whose URL changed since the last poll get a small JavaScript check.
 3. **Inject once.** If the bundle (`page_bridge.js` + `transcript.js` + `content.js` + `content.css` wrapped by `bridge_shim.js`) is not yet present, it is injected exactly once per page. The global flag `window.__SPONSOR_SKIP_SAFARI__` prevents double injection.
-4. **Detection round trip.** The in-page code loads the captions itself (same-origin, `credentials: "omit"`) and the shim puts a detection request (transcript snippets + chapters) into a queue. The daemon picks it up, checks the SQLite cache, runs `backend/json_store_detector.py` on a miss, and delivers the `{start, end}` segments back into the page.
+4. **Detection round trip.** The in-page code loads the captions itself (same-origin, youtube.com only; see [caption sources](DEVELOPMENT.md#caption-sources-and-android-innertube-fallback): own requests use `credentials: "omit"`, only the last-resort `get_transcript` fallback uses `credentials: "include"`) and the shim puts a detection request (transcript snippets + chapters) into a queue. The daemon picks it up, checks the SQLite cache, runs `backend/json_store_detector.py` on a miss, and delivers the `{start, end}` segments back into the page.
 5. **Button.** `content.js` shows exactly the same **"Skip sponsor · XX s"** button as in Chrome.
 6. **Navigation.** YouTube's in-app (SPA) navigation is handled by `content.js`'s own `yt-navigate-finish` listener, just like in Chrome. Full page reloads (which wipe the injected bundle) are caught by a slower periodic full sweep over all YouTube tabs.
 
@@ -110,7 +110,7 @@ Step by step:
 - **One long-running `osascript` process.** Spawning `osascript` for every poll costs a new process plus JavaScriptCore start-up each time. `safari_bridge.jxa.js` starts once and receives JSON lines on stdin from Python, so each poll is just one message (see the budget below).
 - **Detection in Python, not in the page.** The two ML models are 3.9 MB of JSON. Running `extension/detector.js` inside the page would mean injecting them into *every* YouTube tab. The daemon loads them **once** in `backend/json_store_detector.py`, a stdlib-only evaluator of the very same JSON files. Bit-exact parity with `extension/detector.js` is enforced by existing tests (201/201 matching cases).
 - **Unmodified extension files.** `content.js`, `transcript.js`, `page_bridge.js` and `content.css` are injected as-is; only `bridge_shim.js` replaces the `chrome.*` APIs they use. Fixes to the Chrome extension therefore apply to Safari automatically.
-- **Python never contacts YouTube.** All YouTube requests run inside the page (same-origin, `credentials: "omit"`), exactly as in the Chrome extension. The old server-side transcript fallback from PR #64 was removed, so there is no risk of your IP being rate-limited (HTTP 429) by background requests.
+- **Python never contacts YouTube.** All YouTube requests run inside the page (same-origin), exactly as in the Chrome extension: `credentials: "omit"` for the player/caption requests, `credentials: "include"` only for the last-resort `get_transcript` fallback, so YouTube cookies only ever go to YouTube. The old server-side transcript fallback from PR #64 was removed, so there is no risk of your IP being rate-limited (HTTP 429) by background requests.
 - **Own venv, stdlib only.** The venv makes the LaunchAgent independent of whichever `python3` is first on your `PATH` later, while still installing nothing from the internet.
 
 ---
@@ -151,7 +151,7 @@ All Safari-specific code lives in `safari/`:
 | `safari/install.sh` / `safari/uninstall.sh` | Per-user install/uninstall (no sudo), LaunchAgent management |
 | `safari/build_release.sh` | Builds the release ZIP from `MANIFEST` |
 | `safari/MANIFEST` | List of repo-relative files that make up the payload (used by `install.sh` and `build_release.sh`) |
-| `safari/VERSION` | Companion version (`1.1.0`) |
+| `safari/VERSION` | Companion version (`1.1.1`) |
 | `safari/tests/` | Python tests (`test_companion.py`, run by pytest) and Node tests (`bridge_shim.test.js`) |
 
 Reused from the rest of the repository (listed in `MANIFEST`): `backend/json_store_detector.py` and its helper modules, `backend/cache.py`, `extension/content.js`, `content.css`, `transcript.js`, `page_bridge.js`, and the models `extension/models/ml-v9.json` and `ml-de-v8.json`.
@@ -238,7 +238,7 @@ Look at `launchd.log` for a Python traceback. A common cause is a Python older t
 ./safari/build_release.sh
 ```
 
-Creates `sponsor-skip-safari-<VERSION>.zip` (currently `sponsor-skip-safari-1.1.0.zip`) containing a top-level folder `sponsor-skip-safari-<VERSION>/` with the files listed in `safari/MANIFEST` plus `LICENSE` and `README-SAFARI.txt`. Users unzip it, `cd` into the folder and run `./safari/install.sh`. Run the tests first (see [`DEVELOPMENT.md`](DEVELOPMENT.md#setup-building-and-testing-locally)).
+Creates `sponsor-skip-safari-<VERSION>.zip` (currently `sponsor-skip-safari-1.1.1.zip`) containing a top-level folder `sponsor-skip-safari-<VERSION>/` with the files listed in `safari/MANIFEST` plus `LICENSE` and `README-SAFARI.txt`. Users unzip it, `cd` into the folder and run `./safari/install.sh`. Run the tests first (see [`DEVELOPMENT.md`](DEVELOPMENT.md#setup-building-and-testing-locally)).
 
 ---
 
