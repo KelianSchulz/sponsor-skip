@@ -1,154 +1,256 @@
-# Sponsor Skip for Safari (macOS)
+# Sponsor Skip for Safari (macOS) — v1.1.0
 
-Run Sponsor Skip natively in **Safari on macOS** straight from a cloned GitHub repository — **zero browser extension, zero Xcode, zero $99/year Apple Developer Account, and zero `pip install` or `npm install`**.
+Sponsor Skip runs in **Safari on macOS** without a Safari Web Extension, without Xcode, and without an Apple Developer account. A small background program (the *companion*) talks to Safari via Apple Events, injects the **unmodified** Chrome extension UI code into YouTube tabs, and runs the **same exported JSON models** as the Chrome extension in plain Python.
 
-It uses the exact same caption extraction, player **"Skip sponsor · XX s"** button UI, and local ML models (`ml-v9.json` for English, `ml-de-v8.json` for German, `keyword-v8` fallback) as the Chrome extension, powered by macOS's built-in Python 3 standard library and AppleEvents (`osascript`).
+**User guide (install, Safari settings, security warning, uninstall):** [`README.md` → Safari (macOS)](../README.md#safari-macos) · **Architecture & evaluation of the models:** [`docs/DEVELOPMENT.md`](DEVELOPMENT.md) · **Privacy Policy:** [`docs/privacy-policy.html`](privacy-policy.html)
 
-**Main docs:** [`README.md`](../README.md) · **Architecture & Evaluation:** [`docs/DEVELOPMENT.md`](DEVELOPMENT.md) · **Privacy Policy:** [`docs/privacy-policy.html`](privacy-policy.html)
-
----
-
-## One-time Safari setting (DE / EN)
-
-> [!IMPORTANT]
-> Enable this **once** in Safari (confirmed with Touch ID or your macOS password):
->
-> - **Deutsch:** **Safari → Einstellungen (`⌘,`) → Erweitert → „Funktionen für Web-Entwickler anzeigen“**, dann Menüleiste **Entwickler → „JavaScript von Apple-Events erlauben“** aktivieren.
-> - **English:** **Safari → Settings (`⌘,`) → Advanced → "Show features for web developers"**, then menu bar **Develop → "Allow JavaScript from Apple Events"**.
-
-**Why this beats unsigned Xcode Safari Web Extensions:** Apple automatically resets Safari's *"Allow Unsigned Extensions"* toggle on every Safari restart unless you pay $99/year to sign and notarize a macOS app bundle in Xcode. By contrast, *"Allow JavaScript from Apple Events"* stays enabled permanently across restarts after a single Touch ID / password confirmation.
+> [!WARNING]
+> The companion needs Safari's **"Allow JavaScript from Apple Events"** („JavaScript von Apple-Events erlauben“) setting. This is a **global** setting: while it is on, *every* program with Automation permission for Safari can run JavaScript in *any* open Safari tab, including logged-in banking or mail pages. Only grant Automation access to trusted apps, review **System Settings → Privacy & Security → Automation** („Datenschutz & Sicherheit → Automation“), and turn the setting off again after uninstalling.
 
 ---
 
-## Quickstart (3 steps)
+## Contents
 
-**Requirements:** macOS with Safari and built-in `python3` (`/usr/bin/python3` 3.9+ or newer — no virtual environment or third-party packages required).
+- [Install & uninstall (short)](#install--uninstall-short)
+- [Architecture](#architecture)
+- [Why these decisions](#why-these-decisions)
+- [CPU and polling budget](#cpu-and-polling-budget)
+- [Files](#files)
+- [CLI reference](#cli-reference)
+- [Troubleshooting](#troubleshooting)
+- [Building a release ZIP](#building-a-release-zip)
+- [Known limits](#known-limits)
 
-1. **Clone the repository:**
-   ```bash
-   git clone https://github.com/KelianSchulz/sponsor-skip.git && cd sponsor-skip
-   ```
-2. **Enable the one-time Safari Develop setting** shown above (*"Allow JavaScript from Apple Events"* / *„JavaScript von Apple-Events erlauben“*).
-3. **Verify your setup and start the companion:**
-   ```bash
-   python3 tools/safari_companion.py --check   # or: npm run safari:check
-   python3 tools/safari_companion.py           # or: npm run safari
-   ```
+---
 
-Open any YouTube video with captions in Safari. Whenever a sponsor read plays, the **"Skip sponsor · XX s"** button appears in the bottom-right corner of the player—one click jumps to the end of the sponsor segment, and Sponsor Skip never auto-skips.
-
-To run it automatically in the background whenever you log in to macOS, install the optional `launchd` LaunchAgent:
+## Install & uninstall (short)
 
 ```bash
-python3 tools/safari_companion.py --install-autostart
+git clone https://github.com/KelianSchulz/sponsor-skip.git
+cd sponsor-skip
+./safari/install.sh          # no sudo; needs Python >= 3.9 (macOS /usr/bin/python3 works)
 ```
+
+Or download `sponsor-skip-safari-1.1.0.zip` from [Release v1.1.0](https://github.com/KelianSchulz/sponsor-skip/releases/tag/v1.1.0), unzip, `cd sponsor-skip-safari-1.1.0`, `./safari/install.sh`.
+
+`install.sh` does the following:
+
+1. Copies every file listed in `safari/MANIFEST` to `~/Library/Application Support/sponsor-skip-safari/app/` (keeping the repo-relative layout, so `app/backend/…`, `app/extension/…`, `app/safari/…`).
+2. Creates a private virtual environment `~/Library/Application Support/sponsor-skip-safari/venv/`. Nothing is `pip`-installed; the venv only pins *which* Python interpreter the LaunchAgent uses.
+3. Runs a self-check (`--check`) of the installed copy.
+4. Writes the LaunchAgent `~/Library/LaunchAgents/io.github.kelianschulz.sponsor-skip.safari.plist` (`RunAtLoad`, restart on crash) and loads it with `launchctl`.
+
+Uninstall (removes the LaunchAgent, the install folder including the cache, and the log folder):
+
+```bash
+./safari/uninstall.sh
+# or without the repository:
+~/Library/Application\ Support/sponsor-skip-safari/app/safari/uninstall.sh
+```
+
+Then switch off **Develop → "Allow JavaScript from Apple Events"** again.
+
+| What | Where |
+|---|---|
+| Installed program | `~/Library/Application Support/sponsor-skip-safari/app/` |
+| Python venv (stdlib only) | `~/Library/Application Support/sponsor-skip-safari/venv/` |
+| Segment cache (SQLite) | `~/Library/Application Support/sponsor-skip-safari/cache.sqlite3` |
+| Logs | `~/Library/Logs/sponsor-skip/safari.log` (companion), `~/Library/Logs/sponsor-skip/launchd.log` (stdout/stderr captured by launchd) |
+| LaunchAgent | `~/Library/LaunchAgents/io.github.kelianschulz.sponsor-skip.safari.plist` (label `io.github.kelianschulz.sponsor-skip.safari`) |
 
 ---
 
-## How it works
+## Architecture
 
-```mermaid
-flowchart LR
-    TAB["Safari YouTube Tab<br/>(page_bridge.js + transcript.js + content.js)"]
-    AE["macOS AppleEvents<br/>(osascript)"]
-    COMP["tools/safari_companion.py"]
-    DET["backend/json_store_detector.py<br/>(ml-v9.json & ml-de-v8.json)"]
-    CACHE[("backend/cache.sqlite3")]
-
-    TAB -->|"captions, chapters & video state"| AE
-    AE -->|"injected runtime bundle & segments"| TAB
-    AE <-->|"do JavaScript"| COMP
-    COMP -->|"cache miss"| DET
-    DET -->|"detected {start, end}"| COMP
-    COMP <-->|"cached {start, end}"| CACHE
+```
+ ┌──────────────────────────── Safari ───────────────────────────────┐
+ │  YouTube watch tab (www.youtube.com/watch?v=…)                     │
+ │  ┌──────────────────────────────────────────────────────────────┐ │
+ │  │ injected once per page (guard window.__SPONSOR_SKIP_SAFARI__)│ │
+ │  │  page_bridge.js  ── same-origin fetch, credentials "omit" ──► YouTube
+ │  │  transcript.js      (captions, chapters, duration)           │ │
+ │  │  content.js + content.css  ("Skip sponsor · XX s" button)    │ │
+ │  │  bridge_shim.js  (replaces chrome.runtime messaging:         │ │
+ │  │                   queues detection requests, receives        │ │
+ │  │                   segments)                                  │ │
+ │  └──────────────────────────────────────────────────────────────┘ │
+ └───────────────▲───────────────────────────────────────────────────┘
+                 │ Apple Events ("do JavaScript", tab URL list)
+ ┌───────────────┴───────────────────────────────────────────────────┐
+ │ osascript -l JavaScript safari_bridge.jxa.js   (ONE long-running  │
+ │                                                  process)         │
+ └───────────────▲───────────────────────────────────────────────────┘
+                 │ JSON lines on stdin / stdout
+ ┌───────────────┴───────────────────────────────────────────────────┐
+ │ sponsor_skip_safari.py  (daemon, started by launchd)              │
+ │   poll tab URLs → inject bundle → collect queued transcripts      │
+ │        │                                   ▲                      │
+ │        ▼                                   │ {start, end} segments│
+ │   cache.sqlite3  ◄──miss──►  backend/json_store_detector.py       │
+ │                              (ml-v9.json EN, ml-de-v8.json DE,    │
+ │                               keyword-v8 other, chapter detection)│
+ └───────────────────────────────────────────────────────────────────┘
 ```
 
-1. **Injection into active YouTube tabs:** `tools/safari_companion.py` bundles the existing browser runtime scripts (`extension/page_bridge.js`, `extension/transcript.js`, `extension/content.js`, and `extension/content.css`) with a small Safari bridge and injects them into open `youtube.com/watch` tabs via `osascript`.
-2. **Local ML detection in pure Python stdlib:** When a tab extracts captions and YouTube chapter metadata, the companion pulls the transcript payload over AppleEvents and runs `backend/json_store_detector.py`, which loads `extension/models/ml-v9.json` (English) and `extension/models/ml-de-v8.json` (German) directly with the Python standard library—producing exact parity with the Chrome extension's `extension/detector.js` without `scikit-learn` or `numpy`.
-3. **Instant repeat loads via SQLite:** Detected `{start, end}` timestamps and video language are cached locally in `backend/cache.sqlite3` so revisiting or reloading a video needs no re-analysis.
+Step by step:
 
-### Why AppleEvents instead of a local HTTP server?
+1. **Poll tab URLs.** Every ~3 s the daemon asks Safari for the URLs of all open tabs (a single Apple Event). If Safari is not running, it does nothing and **never launches Safari**.
+2. **Check changed YouTube tabs.** Only `https://www.youtube.com/` tabs (any page, so later in-app navigation to a video works) whose URL changed since the last poll get a small JavaScript check.
+3. **Inject once.** If the bundle (`page_bridge.js` + `transcript.js` + `content.js` + `content.css` wrapped by `bridge_shim.js`) is not yet present, it is injected exactly once per page. The global flag `window.__SPONSOR_SKIP_SAFARI__` prevents double injection.
+4. **Detection round trip.** The in-page code loads the captions itself (same-origin, `credentials: "omit"`) and the shim puts a detection request (transcript snippets + chapters) into a queue. The daemon picks it up, checks the SQLite cache, runs `backend/json_store_detector.py` on a miss, and delivers the `{start, end}` segments back into the page.
+5. **Button.** `content.js` shows exactly the same **"Skip sponsor · XX s"** button as in Chrome.
+6. **Navigation.** YouTube's in-app (SPA) navigation is handled by `content.js`'s own `yt-navigate-finish` listener, just like in Chrome. Full page reloads (which wipe the injected bundle) are caught by a slower periodic full sweep over all YouTube tabs.
 
-You might wonder why Sponsor Skip uses AppleEvents rather than having a script on `youtube.com` call a local `http://127.0.0.1` server:
+---
 
-- **Safari's strict Mixed-Content blocking:** Unlike Chromium, Safari strictly blocks requests from an `https://www.youtube.com` page to an insecure `http://localhost` / `http://127.0.0.1` endpoint.
-- **YouTube's Content Security Policy (CSP):** YouTube's `connect-src` directives restrict page-context `fetch`, `XHR`, and WebSocket connections to YouTube/Google origins.
-- **No HTTPS proxy or Root CA required:** Bypassing Mixed Content over the network would require running a local HTTPS server with a self-signed certificate and trusting a custom Root CA in macOS Keychain. AppleEvents (`do JavaScript`) communicates with Safari tabs out-of-band through macOS Automation instead of over the browser network stack—completely avoiding both Mixed-Content errors and YouTube's CSP with **no local server port, no proxy, and no custom Root CA**.
+## Why these decisions
+
+- **Apple Events instead of a Safari Web Extension.** An unsigned Safari Web Extension built with Xcode needs "Allow Unsigned Extensions", which Safari resets on every restart; making it permanent requires a paid Apple Developer account for signing/notarization. "Allow JavaScript from Apple Events" stays on across restarts (with the security trade-off described above).
+- **Apple Events instead of a local HTTP server.** A script on `https://www.youtube.com` cannot simply call `http://127.0.0.1`: Safari blocks this as mixed content, and YouTube's Content Security Policy (`connect-src`) restricts where the page may connect. Working around that would need a local HTTPS server with a self-signed certificate and a custom root CA in the Keychain. Apple Events reach the tab outside the browser's network stack, so there is no open port, no proxy and no certificate.
+- **One long-running `osascript` process.** Spawning `osascript` for every poll costs a new process plus JavaScriptCore start-up each time. `safari_bridge.jxa.js` starts once and receives JSON lines on stdin from Python, so each poll is just one message (see the budget below).
+- **Detection in Python, not in the page.** The two ML models are 3.9 MB of JSON. Running `extension/detector.js` inside the page would mean injecting them into *every* YouTube tab. The daemon loads them **once** in `backend/json_store_detector.py`, a stdlib-only evaluator of the very same JSON files. Bit-exact parity with `extension/detector.js` is enforced by existing tests (201/201 matching cases).
+- **Unmodified extension files.** `content.js`, `transcript.js`, `page_bridge.js` and `content.css` are injected as-is; only `bridge_shim.js` replaces the `chrome.*` APIs they use. Fixes to the Chrome extension therefore apply to Safari automatically.
+- **Python never contacts YouTube.** All YouTube requests run inside the page (same-origin, `credentials: "omit"`), exactly as in the Chrome extension. The old server-side transcript fallback from PR #64 was removed, so there is no risk of your IP being rate-limited (HTTP 429) by background requests.
+- **Own venv, stdlib only.** The venv makes the LaunchAgent independent of whichever `python3` is first on your `PATH` later, while still installing nothing from the internet.
+
+---
+
+## Upgrading from the v1.0 companion (PR #64)
+
+The first Safari version was started with `python3 tools/safari_companion.py --install-autostart`. That file no longer exists, so after `git pull` its LaunchAgent would fail and be restarted by launchd every 10 s. Run **`./safari/install.sh`** (replaces it, same label) or **`./safari/uninstall.sh`** (removes it, including the old `~/Library/Logs/SponsorSkip-Safari.log`) once after pulling.
+
+---
+
+## CPU and polling budget
+
+| Activity | How often | Cost |
+|---|---|---|
+| Tab URL poll (one Apple Event via the long-running bridge) | every 3 s while Safari runs (`INTERVAL_IDLE`) | ~9 ms CPU per poll |
+| JavaScript check of a YouTube tab | every 1 s for 45 s after its URL changed or it sent a request (`INTERVAL_HOT`, `HOT_SECONDS`); stops early once `content.js` reports a final status | one `do JavaScript` call |
+| Bundle injection | once per page load (guarded by `window.__SPONSOR_SKIP_SAFARI__`) | one 68 KB `do JavaScript` call |
+| Detection (`json_store_detector.py`) | once per video, skipped on cache hit | models are loaded once at daemon start |
+| Full sweep over all YouTube tabs | every 15 s (`SWEEP_SECONDS`) | catches page reloads (same URL, bundle gone) |
+| Safari not running | one cheap `running()` check every 5 s | Safari is never launched |
+| After an error (e.g. missing permission) | retry every 10 s, log once per minute | — |
+
+Measured on the author's Mac (Dec 2026): daemon + bridge together used **0.43 % CPU** over 60 s with two YouTube tabs open (sweeps included). Safari's own work for the `do JavaScript` calls is not included in that number.
+
+This polling is also why the button may appear ~1–3 s later than in Chrome after opening or switching a video, and up to ~15 s after a full page reload (same URL, so only the sweep notices it).
+
+---
+
+## Files
+
+All Safari-specific code lives in `safari/`:
+
+| Path | Responsibility |
+|---|---|
+| `safari/sponsor_skip_safari.py` | The daemon: polling, injection, detection round trip, SQLite cache, logging, CLI |
+| `safari/safari_bridge.jxa.js` | Long-running `osascript -l JavaScript` process; reads JSON-line commands on stdin and talks to Safari via Apple Events |
+| `safari/bridge_shim.js` | In-page shim that wraps the unmodified extension scripts and replaces `chrome.runtime` messaging with a request queue |
+| `safari/install.sh` / `safari/uninstall.sh` | Per-user install/uninstall (no sudo), LaunchAgent management |
+| `safari/build_release.sh` | Builds the release ZIP from `MANIFEST` |
+| `safari/MANIFEST` | List of repo-relative files that make up the payload (used by `install.sh` and `build_release.sh`) |
+| `safari/VERSION` | Companion version (`1.1.0`) |
+| `safari/tests/` | Python tests (`test_companion.py`, run by pytest) and Node tests (`bridge_shim.test.js`) |
+
+Reused from the rest of the repository (listed in `MANIFEST`): `backend/json_store_detector.py` and its helper modules, `backend/cache.py`, `extension/content.js`, `content.css`, `transcript.js`, `page_bridge.js`, and the models `extension/models/ml-v9.json` and `ml-de-v8.json`.
 
 ---
 
 ## CLI reference
 
-All commands run with macOS's built-in `python3` from the repository root:
-
-| Command / Flag | Description |
-|---|---|
-| `python3 tools/safari_companion.py` | Start the live companion loop (shortcut: `npm run safari`). |
-| `--check` | Run diagnostics: verifies `osascript`, runs EN/DE ML model self-tests, checks runtime bundle build, and tests Safari AppleEvents access (shortcut: `npm run safari:check`). |
-| `--once` | Run a single discovery/injection/detection cycle across open Safari YouTube tabs and exit. |
-| `--interval <seconds>` | Polling interval while YouTube tabs are active (default: `0.5`). |
-| `--no-cache` | Disable reading from and writing to the SQLite cache for the current run. |
-| `--cache-db <path>` | Use a custom SQLite cache file path instead of the default `backend/cache.sqlite3`. |
-| `--install-autostart` | Install and start the macOS `launchd` LaunchAgent (`io.github.kelianschulz.sponsor-skip.safari`). Logs are written to `~/Library/Logs/SponsorSkip-Safari.log`. |
-| `--uninstall-autostart` | Unload and remove the `io.github.kelianschulz.sponsor-skip.safari` LaunchAgent. |
-| `--autostart-status` | Show whether the `launchd` LaunchAgent is installed and currently running. |
-
-### Examples
+Installed copy:
 
 ```bash
-# Run full diagnostics before first use
-python3 tools/safari_companion.py --check
-
-# Poll every 1.0 s instead of 0.5 s, without writing to the SQLite cache
-python3 tools/safari_companion.py --interval 1.0 --no-cache
-
-# Run a single pass (useful for scripting or quick checks)
-python3 tools/safari_companion.py --once
-
-# Manage automatic background startup at macOS login
-python3 tools/safari_companion.py --install-autostart
-python3 tools/safari_companion.py --autostart-status
-python3 tools/safari_companion.py --uninstall-autostart
+~/Library/Application\ Support/sponsor-skip-safari/venv/bin/python \
+  ~/Library/Application\ Support/sponsor-skip-safari/app/safari/sponsor_skip_safari.py --check
 ```
 
----
+From the repository root: `python3 safari/sponsor_skip_safari.py <flags>`.
 
-## Privacy & safety guarantees
+| Flag | Description |
+|---|---|
+| `--check` | Self-check: model load and EN/DE detector self-test, bundle build, and (unless `--no-safari`) Apple Events access to Safari. Exits non-zero on failure. |
+| `--no-safari` | Skip everything that talks to Safari (useful with `--check` in CI or before the Safari settings are enabled). |
+| `--once` | Run a single poll/inject/detect cycle over the open Safari tabs and exit. |
+| `--print-bundle` | Print the JavaScript bundle that would be injected into YouTube tabs and exit (for inspection). |
+| `--daemon` | Run as the background service (what the LaunchAgent starts): logs to the log directory instead of the terminal. |
+| `--data-dir <path>` | Directory for the SQLite cache and the single-instance lock file `companion.lock` (default: `~/Library/Application Support/sponsor-skip-safari`). |
+| `--log-dir <path>` | Directory for `safari.log` (default: `~/Library/Logs/sponsor-skip`). |
+| `--no-cache` | Do not read or write the SQLite cache for this run. |
 
-- **Never auto-launches Safari:** Before issuing any AppleEvent, the companion checks `pgrep -x Safari`. When Safari is not running, the companion (including the login LaunchAgent) stays idle and never opens Safari on its own.
-- **Never touches `window.chrome`:** The injected Safari bridge does not create or polyfill `window.chrome`, keeping YouTube's page environment clean and isolated.
-- **Raw transcripts are never written to disk:** Captions exist only in memory during detection. `backend/cache.sqlite3` stores only `{video_id, method, segments_json, created_at}` (start/end timestamps) and the detected language code—never raw caption text.
-- **Zero external server calls from Python:** `tools/safari_companion.py` and `backend/json_store_detector.py` perform 100% offline inference against the local model files (`extension/models/ml-v9.json`, `extension/models/ml-de-v8.json`). No video IDs, transcripts, or telemetry ever leave your Mac to a developer server or third party.
-- **Licenses:** Source code is licensed under the [MIT License](../LICENSE). Because the bundled models (`ml-v9.json`, `ml-de-v8.json`) are derived from [SponsorBlock](https://sponsor.ajay.app) labels, the models are licensed under [**CC BY-NC-SA 4.0**](https://creativecommons.org/licenses/by-nc-sa/4.0/) (non-commercial, attribution, share-alike).
+Without `--once`, `--check` or `--print-bundle`, the program runs the polling loop in the foreground until `Ctrl+C`.
+
+Pause / resume the background agent without uninstalling:
+
+```bash
+launchctl bootout gui/$(id -u)/io.github.kelianschulz.sponsor-skip.safari     # stop until next login
+launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/io.github.kelianschulz.sponsor-skip.safari.plist   # start again
+```
+
+`launchctl bootout` / `bootstrap` are the current launchd commands for unloading / loading an agent in your user session (`gui/<uid>`); `$(id -u)` inserts your numeric user ID.
 
 ---
 
 ## Troubleshooting
 
-### 1. Safari blocks `do JavaScript` ("Allow JavaScript from Apple Events")
+### Where are the logs?
 
-If `--check` reports that Safari rejected JavaScript from Apple Events:
+```bash
+tail -n 50 ~/Library/Logs/sponsor-skip/safari.log     # what the companion did
+tail -n 50 ~/Library/Logs/sponsor-skip/launchd.log    # crashes / Python errors captured by launchd
+launchctl print gui/$(id -u)/io.github.kelianschulz.sponsor-skip.safari | head -n 20   # is the agent loaded and running?
+```
 
-1. Open **Safari → Settings (`⌘,`) → Advanced** (*Einstellungen → Erweitert*) and make sure **"Show features for web developers"** (*„Funktionen für Web-Entwickler anzeigen“*) is checked.
-2. In Safari's top menu bar, click **Develop → Allow JavaScript from Apple Events** (*Entwickler → „JavaScript von Apple-Events erlauben“*) and confirm with Touch ID or your password.
-3. Re-run `python3 tools/safari_companion.py --check`.
+### "Allow JavaScript from Apple Events" is off
 
-### 2. macOS Automation permission error (`-1743`)
+Symptom: `--check` or the log reports that Safari refuses JavaScript from Apple Events.
 
-If `osascript` fails with error `-1743` (*"Not authorized to send Apple events to Safari"* / *„Keine Berechtigung zum Senden von Apple-Events an Safari“*):
+1. **Safari → Settings…** („Einstellungen…“, `⌘,`) → **Advanced** („Erweitert“) → tick **"Show features for web developers"** („Funktionen für Web-Entwickler anzeigen“).
+2. Menu bar **Develop** („Entwickler“) → **"Allow JavaScript from Apple Events"** („JavaScript von Apple-Events erlauben“) → confirm with password / Touch ID.
+3. Re-run the `--check` command above.
 
-1. Open **System Settings → Privacy & Security → Automation** (German: **Systemeinstellungen → Datenschutz & Sicherheit → Automation**).
-2. Expand your terminal app (e.g., **Terminal**, **iTerm**, **VS Code**, or **Python** when using LaunchAgent) and enable the toggle for **Safari**.
-3. Re-run `python3 tools/safari_companion.py --check`.
+### Automation permission denied (error `-1743`)
 
-*(If macOS previously cached a denial and does not show the entry or prompt again, you can reset Automation permissions for your terminal with `tccutil reset AppleEvents` and re-run `--check`.)*
+Symptom: *"Not authorized to send Apple events to Safari"* („Keine Berechtigung zum Senden von Apple-Events an Safari“).
 
-### 3. Checking diagnostics and LaunchAgent logs
+1. Open **System Settings → Privacy & Security → Automation** („Systemeinstellungen → Datenschutz & Sicherheit → Automation“).
+2. Expand the entry for `python3` (when run by the LaunchAgent) or your terminal app (Terminal, iTerm, VS Code, … when run manually) and switch on **Safari**.
+3. If no entry and no prompt appears because macOS remembered an earlier "Don't Allow", reset the decision with `tccutil reset AppleEvents` (this resets Automation decisions for *all* apps) and run `--check` again to get the prompt.
 
-- **Live diagnostics:** Run `python3 tools/safari_companion.py --check` to verify `osascript`, EN/DE ML self-tests, bundle assembly, and live Safari AppleEvents communication in one command.
-- **LaunchAgent status & logs:**
-  ```bash
-  python3 tools/safari_companion.py --autostart-status
-  tail -n 50 ~/Library/Logs/SponsorSkip-Safari.log
-  ```
-- **No button appearing on a video:** Confirm the video has captions (YouTube Shorts and livestreams are skipped automatically), and note that Sponsor Skip only shows the button when the local model is confident. If you started the companion while a YouTube video was already open, refreshing the tab once ensures the caption hooks attach cleanly from the start.
+### No button on a video
+
+- The video needs captions; Shorts and livestreams are skipped, and the button only appears when the model is confident.
+- Wait a few seconds (polling delay). After a full page reload it can take up to ~15 s until the next sweep re-injects the script.
+- Check `safari.log` for the video ID: was the bundle injected, did a detection request arrive, how many segments were found?
+- Run `python3 safari/sponsor_skip_safari.py --once` from the repository with a YouTube tab open to see one cycle in the terminal.
+
+### The agent keeps restarting
+
+Look at `launchd.log` for a Python traceback. A common cause is a Python older than 3.9; re-run `./safari/install.sh` after installing the Command Line Tools (`xcode-select --install`).
+
+---
+
+## Building a release ZIP
+
+```bash
+./safari/build_release.sh
+```
+
+Creates `sponsor-skip-safari-<VERSION>.zip` (currently `sponsor-skip-safari-1.1.0.zip`) containing a top-level folder `sponsor-skip-safari-<VERSION>/` with the files listed in `safari/MANIFEST` plus `LICENSE` and `README-SAFARI.txt`. Users unzip it, `cd` into the folder and run `./safari/install.sh`. Run the tests first (see [`DEVELOPMENT.md`](DEVELOPMENT.md#setup-building-and-testing-locally)).
+
+---
+
+## Known limits
+
+- macOS + Safari desktop only (no Safari Web Extension, no iOS/iPadOS).
+- Requires the global "Allow JavaScript from Apple Events" setting (see warning at the top).
+- The button can appear ~1–3 s later than in Chrome because of polling (up to ~15 s after a full page reload).
+- Private windows were not tested.
+- After pausing or uninstalling, tabs that are already open keep the button until they are reloaded.
+- No popup or on/off toggle; pause with `launchctl bootout …` (above) or uninstall.
+- Only `www.youtube.com` pages; the tab must have loaded the page (background tabs work).
+- If YouTube changes its page structure, it breaks the same way the Chrome extension does.
+- Not signed or notarized: it is a script you run yourself.
+- Models are derived from SponsorBlock labels and licensed **CC BY-NC-SA 4.0** (non-commercial); code is [MIT](../LICENSE).
